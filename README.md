@@ -367,7 +367,71 @@ Nếu triển khai bằng GitHub Actions:
 
 Không chạy local `terraform destroy` với state khác để xóa hạ tầng do GitHub Actions quản lý.
 
-## 9. CloudFormation
+## 9. Kiểm tra CloudFormation bằng CodeBuild
+
+Mã CloudFormation được kiểm tra bằng AWS CodeBuild với hai công cụ:
+
+- `cfn-lint`: kiểm tra cú pháp, schema và các lỗi phổ biến của template.
+- `Taskcat`: tạo stack kiểm thử trên AWS, kiểm tra stack có triển khai được hay không, sau đó xóa stack kiểm thử.
+
+Các file liên quan:
+
+```text
+buildspec.yml
+cloudformation/.taskcat.yml
+cloudformation/*.yaml
+```
+
+Buildspec kiểm tra `cloudformation/*.yaml`, sau đó chạy Taskcat với template `standalone.yaml`. Taskcat dùng một SSH key tạm thời được tạo trong CodeBuild, vì vậy không cần lưu private key trong GitHub hoặc AWS Secrets Manager.
+
+### 9.1. Tạo CodeBuild project
+
+Trong AWS Console:
+
+1. Vào **CodeBuild → Build projects → Create build project**.
+2. Đặt tên, ví dụ `nt548-lab2-cloudformation-check`.
+3. Chọn source repository chứa mã nguồn này.
+4. Chọn managed image **Ubuntu**, standard image mới nhất, runtime **Standard**.
+5. Chọn **Privileged mode: No**.
+6. Ở phần Buildspec, chọn **Use a buildspec file** và nhập `buildspec.yml`.
+7. Chọn hoặc tạo service role cho CodeBuild.
+8. Bấm **Create build project**, rồi chọn **Start build**.
+
+Service role của CodeBuild cần quyền để cfn-lint chạy và Taskcat tạo/xóa các tài nguyên trong `cloudformation/standalone.yaml`, tối thiểu gồm CloudFormation, EC2, VPC và SSM đọc AMI. Trong tài khoản AWS Academy, hãy dùng role được cấp sẵn nếu không được phép tạo IAM role. Không cấp quyền rộng hơn mức bài lab yêu cầu nếu tài khoản có chính sách hạn chế.
+
+### 9.2. Đọc kết quả
+
+Build thành công khi log có:
+
+```text
+cfn-lint and Taskcat completed successfully.
+```
+
+Nếu `cfn-lint` phát hiện lỗi, build dừng trước bước Taskcat. Nếu Taskcat lỗi, mở log của build để xem CloudFormation event đầu tiên bị `CREATE_FAILED`. Báo cáo và log Taskcat được lưu trong phần **Artifacts/Reports** của CodeBuild.
+
+Taskcat sẽ tạo NAT Gateway, EC2 và các tài nguyên mạng trong thời gian kiểm thử nên có thể phát sinh chi phí. Nếu build bị dừng giữa chừng, kiểm tra CloudFormation stack do Taskcat tạo và xóa stack đó thủ công nếu cần.
+
+### 9.3. Chạy kiểm tra local tương đương
+
+```bash
+cd /home/ntquang/Downloads/NT548-Lab2
+python3 -m venv .venv-cfn
+source .venv-cfn/bin/activate
+python -m pip install --upgrade pip cfn-lint taskcat
+
+cfn-lint cloudformation/*.yaml
+
+cp cloudformation/.taskcat.yml /tmp/nt548-taskcat.yml
+PUBLIC_KEY_MATERIAL="$(cat ~/.ssh/id_rsa.pub)"
+sed -i "s|__PUBLIC_KEY_MATERIAL__|${PUBLIC_KEY_MATERIAL}|" /tmp/nt548-taskcat.yml
+(cd cloudformation && taskcat test run -c /tmp/nt548-taskcat.yml)
+
+deactivate
+```
+
+Lệnh local cần AWS credentials hợp lệ. File `.taskcat.yml` dùng placeholder cho public key; các lệnh trên tạo bản cấu hình tạm trong `/tmp` và không thay đổi file trong repository. CodeBuild tự thực hiện bước thay thế này trong `buildspec.yml`.
+
+## 10. CloudFormation
 
 Template CloudFormation nằm ở `cloudformation/standalone.yaml`.
 
@@ -396,10 +460,11 @@ aws cloudformation delete-stack \
   --region us-east-1
 ```
 
-## 10. Cấu trúc thư mục
+## 11. Cấu trúc thư mục
 
 ```text
 .github/workflows/terraform.yml
+buildspec.yml
 
 terraform/
 ├── main.tf
@@ -413,5 +478,11 @@ terraform/
 └── tests/test_infrastructure.sh
 
 cloudformation/
-└── standalone.yaml
+├── main.yaml
+├── network.yaml
+├── security-groups.yaml
+├── compute.yaml
+├── standalone.yaml
+├── .taskcat.yml
+└── tests/test_infrastructure.sh
 ```

@@ -1,0 +1,16 @@
+project:
+  name: nt548-lab2-cfn
+  regions:
+    - us-east-1
+
+tests:
+  standalone:
+    template: standalone.yaml
+    parameters:
+      ProjectName: nt548-lab2-taskcat
+      AvailabilityZone: us-east-1a
+      AdminCidr: 203.0.113.10/32
+      KeyPairName: nt548-lab2-taskcat-rsa
+      PublicKeyMaterial: __PUBLIC_KEY_MATERIAL__
+      InstanceType: t3.micro
+      UbuntuAmiId: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
