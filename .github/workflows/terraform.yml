@@ -103,6 +103,27 @@ jobs:
       - name: Initialize local backend
         run: terraform init -input=false
 
+      - name: Prepare Terraform variables
+        env:
+          TF_PUBLIC_KEY: ${{ secrets.TF_PUBLIC_KEY }}
+        run: |
+          printf '%s\n' "$TF_PUBLIC_KEY" > "$RUNNER_TEMP/id_rsa.pub"
+
+      - name: Import existing EC2 key pair
+        env:
+          AWS_REGION: ${{ env.AWS_REGION }}
+          TF_VAR_admin_cidr: ${{ secrets.TF_ADMIN_CIDR }}
+          TF_VAR_public_key_path: ${{ runner.temp }}/id_rsa.pub
+        run: |
+          if ! terraform state show module.compute.aws_key_pair.this >/dev/null 2>&1 \
+            && aws ec2 describe-key-pairs \
+              --key-names nt548-lab1-rsa \
+              --region "$AWS_REGION" >/dev/null 2>&1; then
+            terraform import -input=false \
+              module.compute.aws_key_pair.this \
+              nt548-lab1-rsa
+          fi
+
       - name: Validate
         env:
           TF_VAR_admin_cidr: ${{ secrets.TF_ADMIN_CIDR }}
@@ -250,6 +271,21 @@ jobs:
           TF_PUBLIC_KEY: ${{ secrets.TF_PUBLIC_KEY }}
         run: |
           printf '%s\n' "$TF_PUBLIC_KEY" > "$RUNNER_TEMP/id_rsa.pub"
+
+      - name: Import existing EC2 key pair
+        env:
+          AWS_REGION: ${{ env.AWS_REGION }}
+          TF_VAR_admin_cidr: ${{ secrets.TF_ADMIN_CIDR }}
+          TF_VAR_public_key_path: ${{ runner.temp }}/id_rsa.pub
+        run: |
+          if ! terraform state show module.compute.aws_key_pair.this >/dev/null 2>&1 \
+            && aws ec2 describe-key-pairs \
+              --key-names nt548-lab1-rsa \
+              --region "$AWS_REGION" >/dev/null 2>&1; then
+            terraform import -input=false \
+              module.compute.aws_key_pair.this \
+              nt548-lab1-rsa
+          fi
 
       - name: Destroy
         env:
