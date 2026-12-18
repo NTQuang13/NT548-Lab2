@@ -11,6 +11,15 @@ on:
       - "terraform/**"
       - ".github/workflows/terraform.yml"
   workflow_dispatch:
+    inputs:
+      action:
+        description: "Terraform action"
+        required: true
+        default: apply
+        type: choice
+        options:
+          - apply
+          - destroy
 
 permissions:
   actions: write
@@ -86,7 +95,7 @@ jobs:
     name: Terraform apply
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.action == 'apply')
     runs-on: ubuntu-latest
     environment: terraform-production
     defaults:
@@ -138,6 +147,53 @@ jobs:
         run: |
           printf '%s\n' "$TF_PUBLIC_KEY" > "$RUNNER_TEMP/id_rsa.pub"
           terraform apply -auto-approve
+
+      - name: Save Terraform state
+        if: always() && !cancelled() && hashFiles('terraform/terraform.tfstate') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-state
+          path: terraform/terraform.tfstate
+          retention-days: 30
+
+  destroy:
+    name: Terraform destroy
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.action == 'destroy'
+    runs-on: ubuntu-latest
+    environment: terraform-production
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore Terraform state
+        uses: dawidd6/action-download-artifact@v6
+        continue-on-error: true
+        with:
+          workflow: terraform.yml
+          branch: main
+          name: terraform-state
+          path: terraform
+          search_artifacts: true
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Initialize local backend
+        run: terraform init -input=false
+
+      - name: Destroy
+        run: terraform destroy -auto-approve
 
       - name: Save Terraform state
         if: always() && !cancelled() && hashFiles('terraform/terraform.tfstate') != ''

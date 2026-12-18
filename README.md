@@ -147,7 +147,7 @@ Workflow nằm tại [`.github/workflows/terraform.yml`](.github/workflows/terra
 
 - Pull request: chạy `fmt`, `validate` và `plan`
 - Push vào `main`: chạy `terraform apply`
-- Có thể chạy thủ công trên `main`
+- Có thể chạy thủ công trên `main` với lựa chọn `apply` hoặc `destroy`
 
 Workflow dùng `local` backend. File `terraform.tfstate` được lưu trong GitHub Actions Artifact, không dùng S3 hoặc Terraform Cloud.
 
@@ -162,6 +162,15 @@ Tạo hai GitHub Environments: `terraform-plan` và `terraform-production`. Thê
 - `TF_PUBLIC_KEY`: nội dung file `~/.ssh/id_rsa.pub`
 
 Xóa Secret `AWS_ROLE_ARN` nếu đã tạo trước đó. Các credentials VocLabs có thời hạn, nên phải cập nhật lại ba Secret AWS khi credentials hết hạn. Nên bật approval cho environment `terraform-production`.
+
+### Xóa tài nguyên bằng GitHub Actions
+
+1. Vào tab **Actions** và chọn workflow **Terraform**.
+2. Chọn **Run workflow**, branch `main`.
+3. Chọn action `destroy`.
+4. Bấm **Run workflow** và chờ job **Terraform destroy** hoàn tất.
+
+Đảm bảo ba AWS temporary credentials trong GitHub Secrets vẫn còn hạn trước khi chạy destroy.
 
 ## 7. CloudFormation
 
