@@ -90,8 +90,17 @@ terraform plan
 Quét bảo mật và tuân thủ bằng Checkov nếu đã cài local:
 
 ```bash
-pip install checkov
+sudo apt install -y python3-venv
+python3 -m venv .venv-checkov
+source .venv-checkov/bin/activate
+python -m pip install --upgrade pip checkov
 checkov -d . --framework terraform
+```
+
+Thoát virtual environment sau khi quét:
+
+```bash
+deactivate
 ```
 
 Triển khai:
@@ -157,7 +166,7 @@ Workflow nằm tại [`.github/workflows/terraform.yml`](.github/workflows/terra
 - Push vào `main`: chạy `terraform apply`
 - Có thể chạy thủ công trên `main` với lựa chọn `apply` hoặc `destroy`
 
-Workflow dùng `local` backend. File `terraform.tfstate` được lưu trong GitHub Actions Artifact, không dùng S3 hoặc Terraform Cloud.
+Workflow dùng `local` backend. File `terraform.tfstate` được lưu trong GitHub Actions Artifact, không dùng S3 hoặc Terraform Cloud. Do AWS Academy VocLabs không cho phép `iam:CreateRole`, cấu hình này không tạo IAM instance profile hoặc VPC Flow Logs.
 
 ### Secrets cần tạo
 
