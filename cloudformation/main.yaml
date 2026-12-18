@@ -1,0 +1,94 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: NT548 Lab 1 - Part A infrastructure using nested CloudFormation stacks.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: nt548-lab1-cfn
+  AvailabilityZone:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Default: us-east-1a
+  AdminCidr:
+    Type: String
+    Default: 0.0.0.0/32
+    Description: Public IPv4 CIDR allowed to SSH to the public instance.
+  KeyPairName:
+    Type: String
+    Default: nt548-lab1-cfn-rsa
+  PublicKeyMaterial:
+    Type: String
+    NoEcho: true
+    Description: Contents of an existing RSA public key, for example ssh-rsa AAAA...
+  InstanceType:
+    Type: String
+    Default: t3.micro
+  UbuntuAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+
+Resources:
+  Network:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: network.yaml
+      Parameters:
+        ProjectName: !Ref ProjectName
+        AvailabilityZone: !Ref AvailabilityZone
+
+  SecurityGroups:
+    Type: AWS::CloudFormation::Stack
+    DependsOn: Network
+    Properties:
+      TemplateURL: security-groups.yaml
+      Parameters:
+        ProjectName: !Ref ProjectName
+        VpcId: !GetAtt Network.Outputs.VpcId
+        AdminCidr: !Ref AdminCidr
+
+  Compute:
+    Type: AWS::CloudFormation::Stack
+    DependsOn: SecurityGroups
+    Properties:
+      TemplateURL: compute.yaml
+      Parameters:
+        ProjectName: !Ref ProjectName
+        AmiId: !Ref UbuntuAmiId
+        InstanceType: !Ref InstanceType
+        KeyPairName: !Ref KeyPairName
+        PublicKeyMaterial: !Ref PublicKeyMaterial
+        PublicSubnetId: !GetAtt Network.Outputs.PublicSubnetId
+        PrivateSubnetId: !GetAtt Network.Outputs.PrivateSubnetId
+        PublicSecurityGroupId: !GetAtt SecurityGroups.Outputs.PublicSecurityGroupId
+        PrivateSecurityGroupId: !GetAtt SecurityGroups.Outputs.PrivateSecurityGroupId
+
+Outputs:
+  VpcId:
+    Value: !GetAtt Network.Outputs.VpcId
+  InternetGatewayId:
+    Value: !GetAtt Network.Outputs.InternetGatewayId
+  NatGatewayId:
+    Value: !GetAtt Network.Outputs.NatGatewayId
+  PublicSubnetId:
+    Value: !GetAtt Network.Outputs.PublicSubnetId
+  PrivateSubnetId:
+    Value: !GetAtt Network.Outputs.PrivateSubnetId
+  PublicRouteTableId:
+    Value: !GetAtt Network.Outputs.PublicRouteTableId
+  PrivateRouteTableId:
+    Value: !GetAtt Network.Outputs.PrivateRouteTableId
+  DefaultSecurityGroupId:
+    Value: !GetAtt SecurityGroups.Outputs.DefaultSecurityGroupId
+  PublicSecurityGroupId:
+    Value: !GetAtt SecurityGroups.Outputs.PublicSecurityGroupId
+  PrivateSecurityGroupId:
+    Value: !GetAtt SecurityGroups.Outputs.PrivateSecurityGroupId
+  KeyPairName:
+    Value: !GetAtt Compute.Outputs.KeyPairName
+  PublicInstanceId:
+    Value: !GetAtt Compute.Outputs.PublicInstanceId
+  PublicInstancePublicIp:
+    Value: !GetAtt Compute.Outputs.PublicInstancePublicIp
+  PrivateInstanceId:
+    Value: !GetAtt Compute.Outputs.PrivateInstanceId
+  PrivateInstancePrivateIp:
+    Value: !GetAtt Compute.Outputs.PrivateInstancePrivateIp

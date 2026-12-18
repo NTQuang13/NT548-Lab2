@@ -1,0 +1,164 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: NT548 Lab 1 - Part A single-template CloudFormation deployment.
+
+Parameters:
+  ProjectName: { Type: String, Default: nt548-lab1-cfn }
+  AvailabilityZone: { Type: AWS::EC2::AvailabilityZone::Name, Default: us-east-1a }
+  AdminCidr:
+    Type: String
+    Default: 0.0.0.0/32
+    Description: Public IPv4 CIDR allowed to SSH to the public instance.
+  KeyPairName: { Type: String, Default: nt548-lab1-cfn-rsa }
+  PublicKeyMaterial:
+    Type: String
+    NoEcho: true
+    Description: Contents of an existing RSA public key.
+  InstanceType: { Type: String, Default: t3.micro }
+  UbuntuAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-vpc' }]
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: !Ref AvailabilityZone
+      MapPublicIpOnLaunch: true
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-public-subnet' }]
+  PrivateSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.2.0/24
+      AvailabilityZone: !Ref AvailabilityZone
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-private-subnet' }]
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-igw' }]
+  InternetGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref InternetGateway }
+  NatEip:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-nat-eip' }]
+  NatGateway:
+    Type: AWS::EC2::NatGateway
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      AllocationId: !GetAtt NatEip.AllocationId
+      SubnetId: !Ref PublicSubnet
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-nat' }]
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-public-rt' }]
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-private-rt' }]
+  PrivateDefaultRoute:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGateway
+  PublicRouteAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref PublicSubnet, RouteTableId: !Ref PublicRouteTable }
+  PrivateRouteAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref PrivateSubnet, RouteTableId: !Ref PrivateRouteTable }
+
+  DefaultSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Default lab security group
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-default-sg' }]
+  PublicSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: SSH only from administrator
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Ref AdminCidr
+      SecurityGroupEgress: [{ IpProtocol: -1, CidrIp: 0.0.0.0/0 }]
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-public-sg' }]
+  PrivateSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: SSH only from public EC2
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          SourceSecurityGroupId: !Ref PublicSecurityGroup
+      SecurityGroupEgress: [{ IpProtocol: -1, CidrIp: 0.0.0.0/0 }]
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-private-sg' }]
+
+  KeyPair:
+    Type: AWS::EC2::KeyPair
+    Properties:
+      KeyName: !Ref KeyPairName
+      PublicKeyMaterial: !Ref PublicKeyMaterial
+      Tags: [{ Key: Name, Value: !Ref KeyPairName }]
+  PublicInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref UbuntuAmiId
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref PublicSubnet
+      SecurityGroupIds: [!Ref PublicSecurityGroup]
+      KeyName: !Ref KeyPairName
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-public-ec2' }]
+  PrivateInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref UbuntuAmiId
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref PrivateSubnet
+      SecurityGroupIds: [!Ref PrivateSecurityGroup]
+      KeyName: !Ref KeyPairName
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-private-ec2' }]
+
+Outputs:
+  VpcId: { Value: !Ref Vpc }
+  InternetGatewayId: { Value: !Ref InternetGateway }
+  NatGatewayId: { Value: !Ref NatGateway }
+  PublicSubnetId: { Value: !Ref PublicSubnet }
+  PrivateSubnetId: { Value: !Ref PrivateSubnet }
+  PublicRouteTableId: { Value: !Ref PublicRouteTable }
+  PrivateRouteTableId: { Value: !Ref PrivateRouteTable }
+  DefaultSecurityGroupId: { Value: !Ref DefaultSecurityGroup }
+  PublicSecurityGroupId: { Value: !Ref PublicSecurityGroup }
+  PrivateSecurityGroupId: { Value: !Ref PrivateSecurityGroup }
+  KeyPairName: { Value: !Ref KeyPair }
+  PublicInstanceId: { Value: !Ref PublicInstance }
+  PublicInstancePublicIp: { Value: !GetAtt PublicInstance.PublicIp }
+  PrivateInstanceId: { Value: !Ref PrivateInstance }
+  PrivateInstancePrivateIp: { Value: !GetAtt PrivateInstance.PrivateIp }
