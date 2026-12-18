@@ -155,11 +155,13 @@ Workflow dùng `local` backend. File `terraform.tfstate` được lưu trong Git
 
 Tạo hai GitHub Environments: `terraform-plan` và `terraform-production`. Thêm các Secrets:
 
-- `AWS_ROLE_ARN`: IAM Role cho GitHub Actions OIDC
+- `AWS_ACCESS_KEY_ID`: Access Key tạm thời từ AWS Academy VocLabs
+- `AWS_SECRET_ACCESS_KEY`: Secret Key tạm thời từ AWS Academy VocLabs
+- `AWS_SESSION_TOKEN`: Session Token tạm thời từ AWS Academy VocLabs
 - `TF_ADMIN_CIDR`: public IP dạng `/32`
 - `TF_PUBLIC_KEY`: nội dung file `~/.ssh/id_rsa.pub`
 
-Nên bật approval cho environment `terraform-production`.
+Xóa Secret `AWS_ROLE_ARN` nếu đã tạo trước đó. Các credentials VocLabs có thời hạn, nên phải cập nhật lại ba Secret AWS khi credentials hết hạn. Nên bật approval cho environment `terraform-production`.
 
 ## 7. CloudFormation
 
