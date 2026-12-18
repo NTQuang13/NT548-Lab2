@@ -7,7 +7,7 @@ Parameters:
     Default: nt548-lab1-cfn
   AvailabilityZone:
     Type: AWS::EC2::AvailabilityZone::Name
-    Default: us-east-1a
+    Default: ap-southeast-2a
   AdminCidr:
     Type: String
     Default: 0.0.0.0/32

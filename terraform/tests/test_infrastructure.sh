@@ -4,7 +4,7 @@ set -euo pipefail
 command -v terraform >/dev/null || { echo "terraform is required" >&2; exit 1; }
 command -v aws >/dev/null || { echo "aws CLI is required" >&2; exit 1; }
 
-region="$(terraform output -raw aws_region 2>/dev/null || printf 'us-east-1')"
+region="$(terraform output -raw aws_region 2>/dev/null || printf 'ap-southeast-2')"
 vpc_id="$(terraform output -raw vpc_id)"
 public_subnet_id="$(terraform output -raw public_subnet_id)"
 private_subnet_id="$(terraform output -raw private_subnet_id)"
@@ -29,8 +29,8 @@ dns_hostnames="$(aws ec2 describe-vpc-attribute --region "$region" --vpc-id "$vp
 pass "TC-01 VPC"
 
 subnets="$(aws ec2 describe-subnets --region "$region" --subnet-ids "$public_subnet_id" "$private_subnet_id" --query 'Subnets[*].[SubnetId,CidrBlock,AvailabilityZone]' --output text)"
-grep -q "$public_subnet_id.*10.0.1.0/24.*us-east-1a" <<< "$subnets" || fail "TC-02" "$subnets"
-grep -q "$private_subnet_id.*10.0.2.0/24.*us-east-1a" <<< "$subnets" || fail "TC-02" "$subnets"
+grep -q "$public_subnet_id.*10.0.1.0/24.*ap-southeast-2a" <<< "$subnets" || fail "TC-02" "$subnets"
+grep -q "$private_subnet_id.*10.0.2.0/24.*ap-southeast-2a" <<< "$subnets" || fail "TC-02" "$subnets"
 pass "TC-02 subnets"
 
 igw_vpc="$(aws ec2 describe-internet-gateways --region "$region" --internet-gateway-ids "$igw_id" --query 'InternetGateways[0].Attachments[0].VpcId' --output text)"

@@ -34,7 +34,7 @@ env:
   TF_IN_AUTOMATION: true
   TF_INPUT: false
   TF_WORKING_DIR: terraform
-  AWS_REGION: us-east-1
+  AWS_REGION: ap-southeast-2
 
 jobs:
   checkov:

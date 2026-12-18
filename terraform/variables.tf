@@ -1,7 +1,7 @@
 variable "aws_region" {
   description = "AWS region used for all resources."
   type        = string
-  default     = "us-east-1"
+  default     = "ap-southeast-2"
 }
 
 variable "project_name" {
@@ -13,7 +13,7 @@ variable "project_name" {
 variable "availability_zone" {
   description = "Availability Zone for the public and private subnets."
   type        = string
-  default     = "us-east-1a"
+  default     = "ap-southeast-2a"
 }
 
 variable "admin_cidr" {

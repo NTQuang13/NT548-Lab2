@@ -12,7 +12,7 @@ Dự án triển khai hạ tầng AWS bằng Terraform:
 - Public EC2 dùng làm bastion host
 - Private EC2 không có public IP
 
-Region mặc định là `us-east-1`.
+Region mặc định là `ap-southeast-2`.
 
 NAT Gateway và EC2 có thể phát sinh chi phí. Hãy xóa tài nguyên sau khi kiểm tra.
 
@@ -87,7 +87,7 @@ Với tài khoản AWS cá nhân, cấu hình AWS CLI bằng profile:
 ```bash
 aws configure --profile nt548-personal
 export AWS_PROFILE="nt548-personal"
-export AWS_DEFAULT_REGION="us-east-1"
+export AWS_DEFAULT_REGION="ap-southeast-2"
 ```
 
 Nhập Access Key và Secret Access Key của IAM user khi được hỏi. Không sử dụng root access key cho hoạt động hằng ngày.
@@ -406,7 +406,7 @@ Không ghi `s3://` và không ghi ARN, chỉ ghi tên bucket.
 
 CodeBuild chạy `buildspec.yml` ở thư mục gốc repository. Taskcat cần S3 để upload template, vì vậy cần chuẩn bị:
 
-1. Một S3 bucket đã tồn tại tại region `us-east-1`, ví dụ `nt548-taskcat-123456`.
+1. Một S3 bucket đã tồn tại tại region `ap-southeast-2`, ví dụ `nt548-taskcat-123456`.
 2. Tên bucket, không có `s3://` và không có ARN.
 3. Service role CodeBuild có quyền dùng bucket và tạo/xóa tài nguyên kiểm thử.
 
@@ -458,13 +458,14 @@ Trong tài khoản bị quản lý, dùng role được cấp sẵn và kiểm t
 Đăng nhập AWS CLI bằng credentials hợp lệ trước, sau đó chạy:
 
 ```bash
-export AWS_DEFAULT_REGION="us-east-1"
+export AWS_DEFAULT_REGION="ap-southeast-2"
 export AWS_ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 export TASKCAT_S3_BUCKET="nt548-taskcat-${AWS_ACCOUNT_ID}-$(date +%s)"
 
 aws s3api create-bucket \
   --bucket "$TASKCAT_S3_BUCKET" \
-  --region "$AWS_DEFAULT_REGION"
+  --region "$AWS_DEFAULT_REGION" \
+  --create-bucket-configuration LocationConstraint="$AWS_DEFAULT_REGION"
 
 aws s3api put-public-access-block \
   --bucket "$TASKCAT_S3_BUCKET" \
@@ -479,11 +480,7 @@ aws s3api put-bucket-encryption \
 echo "$TASKCAT_S3_BUCKET"
 ```
 
-Với `us-east-1`, lệnh `create-bucket` không dùng `--create-bucket-configuration`. Nếu dùng region khác, thêm:
-
-```bash
---create-bucket-configuration LocationConstraint="$AWS_DEFAULT_REGION"
-```
+Với `us-east-1`, bỏ dòng `--create-bucket-configuration`. Các region khác, trong đó có `ap-southeast-2`, phải giữ dòng này.
 
 Nếu lệnh trả về `AccessDenied` hoặc `explicit deny`, kiểm tra IAM policy, SCP và region của tài khoản:
 
@@ -604,7 +601,7 @@ MY_PUBLIC_IP=$(curl -4 -fsS https://ifconfig.me)
 aws cloudformation deploy \
   --template-file standalone.yaml \
   --stack-name nt548-lab1-cfn \
-  --region us-east-1 \
+  --region ap-southeast-2 \
   --parameter-overrides \
     AdminCidr="${MY_PUBLIC_IP}/32" \
     PublicKeyMaterial="$(cat ~/.ssh/id_rsa.pub)" \
@@ -616,7 +613,7 @@ Xóa stack:
 ```bash
 aws cloudformation delete-stack \
   --stack-name nt548-lab1-cfn \
-  --region us-east-1
+  --region ap-southeast-2
 ```
 
 ## 11. Cấu trúc thư mục
