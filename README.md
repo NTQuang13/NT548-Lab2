@@ -82,14 +82,15 @@ aws sts get-caller-identity
 aws configure get region
 ```
 
-Nếu dùng AWS Academy VocLabs, credentials là temporary credentials. Có thể cấu hình bằng biến môi trường:
+Với tài khoản AWS cá nhân, cấu hình AWS CLI bằng profile:
 
 ```bash
-export AWS_ACCESS_KEY_ID="YOUR_ACCESS_KEY_ID"
-export AWS_SECRET_ACCESS_KEY="YOUR_SECRET_ACCESS_KEY"
-export AWS_SESSION_TOKEN="YOUR_SESSION_TOKEN"
+aws configure --profile nt548-personal
+export AWS_PROFILE="nt548-personal"
 export AWS_DEFAULT_REGION="us-east-1"
 ```
+
+Nhập Access Key và Secret Access Key của IAM user khi được hỏi. Không sử dụng root access key cho hoạt động hằng ngày.
 
 Kiểm tra lại:
 
@@ -164,7 +165,7 @@ Chạy quét:
 checkov -d . --framework terraform
 ```
 
-Kết quả không được có mục `FAILED`. Các mục `SKIPPED` trong project là các ngoại lệ có chú thích cho public bastion, public subnet hoặc giới hạn quyền AWS Academy.
+Kết quả không được có mục `FAILED`. Các mục `SKIPPED` trong project là các ngoại lệ có chú thích cho public bastion, public subnet hoặc phạm vi của bài lab.
 
 Thoát virtual environment:
 
@@ -297,24 +298,33 @@ Nên bật approval cho `terraform-production`.
 Thêm các Secrets vào cả hai environment:
 
 ```text
-AWS_ACCESS_KEY_ID
-AWS_SECRET_ACCESS_KEY
-AWS_SESSION_TOKEN
+AWS_ROLE_ARN
 TF_ADMIN_CIDR
 TF_PUBLIC_KEY
 ```
 
 Ý nghĩa:
 
-- `AWS_ACCESS_KEY_ID`: Access Key tạm thời từ AWS Academy
-- `AWS_SECRET_ACCESS_KEY`: Secret Key tạm thời
-- `AWS_SESSION_TOKEN`: Session Token tạm thời
+- `AWS_ROLE_ARN`: ARN của IAM role cho GitHub Actions, ví dụ `arn:aws:iam::123456789012:role/nt548-github-actions`
 - `TF_ADMIN_CIDR`: public IP dạng `x.x.x.x/32`
 - `TF_PUBLIC_KEY`: toàn bộ nội dung của `~/.ssh/id_rsa.pub`
 
-Credentials AWS Academy có thời hạn. Khi hết hạn, phải lấy lại và cập nhật cả ba Secret AWS.
+IAM role cần trust GitHub OIDC với điều kiện repository và branch `main`. Workflow đã bật `id-token: write` và dùng `role-to-assume`; không cần lưu Access Key trong GitHub Secrets.
 
-Nếu trước đây đã tạo `AWS_ROLE_ARN`, có thể xóa vì workflow hiện tại không dùng OIDC IAM Role.
+Khi tạo trust relationship cho role, dùng OIDC provider:
+
+```text
+arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com
+```
+
+với điều kiện:
+
+```text
+aud = sts.amazonaws.com
+sub = repo:<GITHUB_OWNER>/<GITHUB_REPOSITORY>:ref:refs/heads/main
+```
+
+Role cũng cần quyền triển khai Terraform trong project. Chỉ giới hạn trust policy vào đúng repository của bạn, không dùng wildcard cho toàn bộ GitHub.
 
 ### 7.3. Chạy workflow
 
@@ -359,7 +369,7 @@ Nhập `yes`.
 
 Nếu triển khai bằng GitHub Actions:
 
-1. Cập nhật temporary credentials nếu đã hết hạn.
+1. Kiểm tra IAM role OIDC và `AWS_ROLE_ARN` còn đúng.
 2. Vào **Actions → Terraform → Run workflow**.
 3. Chọn branch `main`.
 4. Chọn action `destroy`.
@@ -384,7 +394,7 @@ cloudformation/*.yaml
 
 Buildspec kiểm tra `cloudformation/*.yaml`, sau đó chạy Taskcat với template `standalone.yaml`. Taskcat dùng một SSH key tạm thời được tạo trong CodeBuild, vì vậy không cần lưu private key trong GitHub hoặc AWS Secrets Manager.
 
-Taskcat cần một S3 bucket để upload template trước khi tạo stack. Buildspec không tự tạo bucket, vì nhiều tài khoản AWS Academy có chính sách `explicit deny` với `s3:CreateBucket`. Hãy dùng một bucket đã được cấp sẵn và đặt biến môi trường CodeBuild:
+Taskcat cần một S3 bucket để upload template trước khi tạo stack. Hãy tạo bucket bằng AWS CLI và đặt biến môi trường CodeBuild:
 
 ```text
 TASKCAT_S3_BUCKET=ten-bucket-da-ton-tai
@@ -392,35 +402,173 @@ TASKCAT_S3_BUCKET=ten-bucket-da-ton-tai
 
 Không ghi `s3://` và không ghi ARN, chỉ ghi tên bucket.
 
-### 9.1. Tạo CodeBuild project
+### 9.1. Chuẩn bị trước khi tạo CodeBuild project
 
-Trong AWS Console:
+CodeBuild chạy `buildspec.yml` ở thư mục gốc repository. Taskcat cần S3 để upload template, vì vậy cần chuẩn bị:
+
+1. Một S3 bucket đã tồn tại tại region `us-east-1`, ví dụ `nt548-taskcat-123456`.
+2. Tên bucket, không có `s3://` và không có ARN.
+3. Service role CodeBuild có quyền dùng bucket và tạo/xóa tài nguyên kiểm thử.
+
+Service role CodeBuild phải có quyền sử dụng bucket. Nếu role bị `explicit deny` toàn bộ quyền S3, Taskcat không thể triển khai.
+
+Các quyền tối thiểu cần có:
+
+```text
+s3:GetBucketLocation
+s3:ListBucket
+s3:PutObject
+s3:GetObject
+s3:DeleteObject
+cloudformation:CreateStack
+cloudformation:DescribeStacks
+cloudformation:DescribeStackEvents
+cloudformation:DeleteStack
+ec2:Describe*
+ec2:CreateTags
+ec2:RunInstances
+ec2:TerminateInstances
+ec2:CreateKeyPair
+ec2:ImportKeyPair
+ec2:DeleteKeyPair
+ec2:CreateVpc
+ec2:DeleteVpc
+ec2:CreateSubnet
+ec2:DeleteSubnet
+ec2:CreateRouteTable
+ec2:DeleteRouteTable
+ec2:CreateRoute
+ec2:ReplaceRoute
+ec2:DeleteRoute
+ec2:CreateInternetGateway
+ec2:AttachInternetGateway
+ec2:DetachInternetGateway
+ec2:DeleteInternetGateway
+ec2:AllocateAddress
+ec2:ReleaseAddress
+ec2:CreateNatGateway
+ec2:DeleteNatGateway
+ssm:GetParameter
+```
+
+Trong tài khoản bị quản lý, dùng role được cấp sẵn và kiểm tra quyền thực tế thay vì tự tạo IAM role.
+
+### 9.1.1. Tạo S3 bucket bằng AWS CLI
+
+Đăng nhập AWS CLI bằng credentials hợp lệ trước, sau đó chạy:
+
+```bash
+export AWS_DEFAULT_REGION="us-east-1"
+export AWS_ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+export TASKCAT_S3_BUCKET="nt548-taskcat-${AWS_ACCOUNT_ID}-$(date +%s)"
+
+aws s3api create-bucket \
+  --bucket "$TASKCAT_S3_BUCKET" \
+  --region "$AWS_DEFAULT_REGION"
+
+aws s3api put-public-access-block \
+  --bucket "$TASKCAT_S3_BUCKET" \
+  --public-access-block-configuration \
+    BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+
+aws s3api put-bucket-encryption \
+  --bucket "$TASKCAT_S3_BUCKET" \
+  --server-side-encryption-configuration \
+    '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+
+echo "$TASKCAT_S3_BUCKET"
+```
+
+Với `us-east-1`, lệnh `create-bucket` không dùng `--create-bucket-configuration`. Nếu dùng region khác, thêm:
+
+```bash
+--create-bucket-configuration LocationConstraint="$AWS_DEFAULT_REGION"
+```
+
+Nếu lệnh trả về `AccessDenied` hoặc `explicit deny`, kiểm tra IAM policy, SCP và region của tài khoản:
+
+```bash
+export TASKCAT_S3_BUCKET="ten-bucket-duoc-cap"
+```
+
+### 9.1.2. Tạo IAM service role bằng Console
+
+1. Vào **IAM → Roles → Create role**.
+2. Chọn **AWS service → CodeBuild**.
+3. Gắn các policy:
+
+```text
+AWSCloudFormationFullAccess
+AmazonEC2FullAccess
+AmazonSSMReadOnlyAccess
+```
+
+4. Tạo inline policy cho bucket Taskcat với các quyền `s3:GetBucketLocation`, `s3:ListBucket`, `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`.
+5. Giới hạn resource policy vào bucket vừa tạo:
+
+```text
+arn:aws:s3:::TEN_BUCKET
+arn:aws:s3:::TEN_BUCKET/*
+```
+
+6. Đặt tên role, ví dụ `nt548-lab2-codebuild-role`.
+
+Nếu không tạo được role, kiểm tra quyền IAM của tài khoản hoặc dùng service role CodeBuild đã có sẵn. `explicit deny` không thể bị ghi đè bằng policy `Allow` thông thường.
+
+### 9.2. Tạo CodeBuild project bằng Console
 
 1. Vào **CodeBuild → Build projects → Create build project**.
-2. Đặt tên, ví dụ `nt548-lab2-cloudformation-check`.
-3. Chọn source repository chứa mã nguồn này.
-4. Chọn managed image **Ubuntu**, standard image mới nhất, runtime **Standard**.
-5. Chọn **Privileged mode: No**.
-6. Ở phần Buildspec, chọn **Use a buildspec file** và nhập `buildspec.yml`.
-7. Chọn hoặc tạo service role cho CodeBuild.
-8. Trong **Environment → Additional configuration → Environment variables**, thêm `TASKCAT_S3_BUCKET` với tên bucket S3 đã tồn tại.
-9. Bấm **Create build project**, rồi chọn **Start build**.
+2. Đặt tên: `nt548-lab2-cloudformation-check`.
+3. Chọn repository GitHub và branch cần kiểm tra.
+4. Chọn **Managed image → Ubuntu → Standard**.
+5. Chọn image mới nhất có Python 3.
+6. Tắt **Privileged mode**.
+7. Chọn buildspec file: `buildspec.yml`.
+8. Chọn service role vừa tạo.
+9. Thêm environment variable:
 
-Service role của CodeBuild cần quyền để cfn-lint chạy và Taskcat tạo/xóa các tài nguyên trong `cloudformation/standalone.yaml`, tối thiểu gồm CloudFormation, EC2, VPC, SSM đọc AMI và quyền trên bucket Taskcat như `s3:GetBucketLocation`, `s3:ListBucket`, `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`. Trong tài khoản AWS Academy, hãy dùng role được cấp sẵn nếu không được phép tạo IAM role. Không cấp quyền rộng hơn mức bài lab yêu cầu nếu tài khoản có chính sách hạn chế.
+```text
+Name: TASKCAT_S3_BUCKET
+Value: TEN_BUCKET
+Type: Plaintext
+```
 
-Nếu bucket cũng bị `explicit deny` cho các thao tác S3, không thể chạy Taskcat triển khai trong tài khoản hiện tại. Khi đó vẫn chạy được `cfn-lint`; cần dùng một AWS account/role có quyền S3 để chạy phần Taskcat.
+10. Chọn **Create build project**.
 
-### 9.2. Đọc kết quả
+CodeBuild tự dùng credentials của service role; không thêm AWS access key vào environment variables.
 
-Build thành công khi log có:
+### 9.3. Chạy build bằng Console
+
+1. Mở CodeBuild project.
+2. Chọn **Start build**.
+3. Chọn commit hoặc branch cần kiểm tra.
+4. Chọn **Start build**.
+5. Mở **Build logs → View entire log**.
+
+Build thực hiện theo thứ tự:
+
+```text
+cfn-lint → tạo SSH key tạm → Taskcat tạo stack → kiểm tra → xóa stack
+```
+
+Kết quả thành công phải có:
 
 ```text
 cfn-lint and Taskcat completed successfully.
+BUILD State: SUCCEEDED
 ```
 
-Nếu `cfn-lint` phát hiện lỗi, build dừng trước bước Taskcat. Nếu Taskcat lỗi, mở log của build để xem CloudFormation event đầu tiên bị `CREATE_FAILED`. Báo cáo và log Taskcat được lưu trong phần **Artifacts/Reports** của CodeBuild.
+### 9.4. Xử lý lỗi thường gặp
 
-Taskcat sẽ tạo NAT Gateway, EC2 và các tài nguyên mạng trong thời gian kiểm thử nên có thể phát sinh chi phí. Nếu build bị dừng giữa chừng, kiểm tra CloudFormation stack do Taskcat tạo và xóa stack đó thủ công nếu cần.
+- `TASKCAT_S3_BUCKET must be set`: chưa thêm biến môi trường `TASKCAT_S3_BUCKET`.
+- `s3:CreateBucket explicit deny`: bucket chưa được cấu hình hoặc Taskcat vẫn đang cố tự tạo bucket. Kiểm tra đúng tên bucket và service role có quyền trên bucket.
+- `s3:PutObject AccessDenied`: role được dùng bucket nhưng chưa được phép upload object.
+- `CREATE_FAILED`: mở CloudFormation Events và xem resource lỗi đầu tiên.
+- `cfn-lint` lỗi: sửa template theo file và số dòng được in trong log.
+
+Nếu build bị dừng giữa chừng, vào **CloudFormation → Stacks**, tìm stack có tên bắt đầu bằng `tCaT-nt548-lab2-cfn`, rồi xóa stack sau khi đã xem lỗi. Taskcat sẽ tự xóa stack sau build thành công.
+
+Taskcat tạo NAT Gateway, EC2 và tài nguyên mạng nên có thể phát sinh chi phí. Chỉ chạy khi cần kiểm thử và kiểm tra stack còn sót sau mỗi build.
 
 ### 9.3. Chạy kiểm tra local tương đương
 

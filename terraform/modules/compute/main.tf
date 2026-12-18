@@ -6,7 +6,7 @@ resource "aws_key_pair" "this" {
 
 resource "aws_instance" "public" {
   #checkov:skip=CKV_AWS_88:This public instance is intentionally internet-facing as the lab bastion host.
-  #checkov:skip=CKV2_AWS_41:AWS Academy VocLabs does not allow iam:CreateRole for EC2 instance profiles.
+  #checkov:skip=CKV2_AWS_41:This lab does not require an AWS API instance profile.
   ami                         = var.ami_id
   instance_type               = var.instance_type
   subnet_id                   = var.public_subnet_id
@@ -30,7 +30,7 @@ resource "aws_instance" "public" {
 }
 
 resource "aws_instance" "private" {
-  #checkov:skip=CKV2_AWS_41:AWS Academy VocLabs does not allow iam:CreateRole for EC2 instance profiles.
+  #checkov:skip=CKV2_AWS_41:This lab does not require an AWS API instance profile.
   ami                    = var.ami_id
   instance_type          = var.instance_type
   subnet_id              = var.private_subnet_id

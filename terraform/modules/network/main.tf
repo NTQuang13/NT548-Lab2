@@ -1,6 +1,6 @@
 resource "aws_vpc" "this" {
   #checkov:skip=CKV2_AWS_12:The default security group is managed separately and has no configured rules.
-  #checkov:skip=CKV2_AWS_11:AWS Academy VocLabs does not allow creating the IAM role required for CloudWatch VPC Flow Logs.
+  #checkov:skip=CKV2_AWS_11:VPC Flow Logs are outside this lab's current scope.
   cidr_block           = "10.0.0.0/16"
   enable_dns_support   = true
   enable_dns_hostnames = true
