@@ -1,11 +1,15 @@
 project:
   name: nt548-lab2-cfn
+  s3_bucket: __TASKCAT_S3_BUCKET__
   regions:
     - us-east-1
+  parameters: {}
 
 tests:
   standalone:
     template: standalone.yaml
+    regions:
+      - us-east-1
     parameters:
       ProjectName: nt548-lab2-taskcat
       AvailabilityZone: us-east-1a

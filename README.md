@@ -384,6 +384,14 @@ cloudformation/*.yaml
 
 Buildspec kiểm tra `cloudformation/*.yaml`, sau đó chạy Taskcat với template `standalone.yaml`. Taskcat dùng một SSH key tạm thời được tạo trong CodeBuild, vì vậy không cần lưu private key trong GitHub hoặc AWS Secrets Manager.
 
+Taskcat cần một S3 bucket để upload template trước khi tạo stack. Buildspec không tự tạo bucket, vì nhiều tài khoản AWS Academy có chính sách `explicit deny` với `s3:CreateBucket`. Hãy dùng một bucket đã được cấp sẵn và đặt biến môi trường CodeBuild:
+
+```text
+TASKCAT_S3_BUCKET=ten-bucket-da-ton-tai
+```
+
+Không ghi `s3://` và không ghi ARN, chỉ ghi tên bucket.
+
 ### 9.1. Tạo CodeBuild project
 
 Trong AWS Console:
@@ -395,9 +403,12 @@ Trong AWS Console:
 5. Chọn **Privileged mode: No**.
 6. Ở phần Buildspec, chọn **Use a buildspec file** và nhập `buildspec.yml`.
 7. Chọn hoặc tạo service role cho CodeBuild.
-8. Bấm **Create build project**, rồi chọn **Start build**.
+8. Trong **Environment → Additional configuration → Environment variables**, thêm `TASKCAT_S3_BUCKET` với tên bucket S3 đã tồn tại.
+9. Bấm **Create build project**, rồi chọn **Start build**.
 
-Service role của CodeBuild cần quyền để cfn-lint chạy và Taskcat tạo/xóa các tài nguyên trong `cloudformation/standalone.yaml`, tối thiểu gồm CloudFormation, EC2, VPC và SSM đọc AMI. Trong tài khoản AWS Academy, hãy dùng role được cấp sẵn nếu không được phép tạo IAM role. Không cấp quyền rộng hơn mức bài lab yêu cầu nếu tài khoản có chính sách hạn chế.
+Service role của CodeBuild cần quyền để cfn-lint chạy và Taskcat tạo/xóa các tài nguyên trong `cloudformation/standalone.yaml`, tối thiểu gồm CloudFormation, EC2, VPC, SSM đọc AMI và quyền trên bucket Taskcat như `s3:GetBucketLocation`, `s3:ListBucket`, `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`. Trong tài khoản AWS Academy, hãy dùng role được cấp sẵn nếu không được phép tạo IAM role. Không cấp quyền rộng hơn mức bài lab yêu cầu nếu tài khoản có chính sách hạn chế.
+
+Nếu bucket cũng bị `explicit deny` cho các thao tác S3, không thể chạy Taskcat triển khai trong tài khoản hiện tại. Khi đó vẫn chạy được `cfn-lint`; cần dùng một AWS account/role có quyền S3 để chạy phần Taskcat.
 
 ### 9.2. Đọc kết quả
 

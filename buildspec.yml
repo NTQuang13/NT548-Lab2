@@ -18,9 +18,11 @@ phases:
     commands:
       - mkdir -p /tmp/taskcat-key taskcat_outputs
       - ssh-keygen -t rsa -b 2048 -N '' -f /tmp/taskcat-key/id_rsa
+      - test -n "$TASKCAT_S3_BUCKET" || (echo "TASKCAT_S3_BUCKET must be set to an existing S3 bucket." && exit 1)
       - cp cloudformation/.taskcat.yml "$TASKCAT_CONFIG"
       - PUBLIC_KEY_MATERIAL="$(cat /tmp/taskcat-key/id_rsa.pub)"
       - sed -i "s|__PUBLIC_KEY_MATERIAL__|${PUBLIC_KEY_MATERIAL}|" "$TASKCAT_CONFIG"
+      - sed -i "s|__TASKCAT_S3_BUCKET__|${TASKCAT_S3_BUCKET}|" "$TASKCAT_CONFIG"
   build:
     commands:
       - . /tmp/cfn-check-venv/bin/activate
