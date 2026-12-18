@@ -1,4 +1,5 @@
 .terraform/
+.venv-checkov/
 *.tfstate
 *.tfstate.*
 crash.log

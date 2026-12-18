@@ -19,7 +19,7 @@ variable "availability_zone" {
 variable "admin_cidr" {
   description = "Your public IPv4 address in CIDR notation, for example 203.0.113.10/32."
   type        = string
-  default     = "0.0.0.0/32"
+  default     = "192.0.2.1/32"
 
   validation {
     condition     = can(cidrhost(var.admin_cidr, 0))
