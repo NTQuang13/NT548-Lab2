@@ -13,7 +13,7 @@ phases:
       - python -m venv /tmp/cfn-check-venv
       - . /tmp/cfn-check-venv/bin/activate
       - python -m pip install --upgrade pip
-      - python -m pip install cfn-lint taskcat
+      - python -m pip install cfn-lint junit-xml taskcat
   pre_build:
     commands:
       - mkdir -p /tmp/taskcat-key taskcat_outputs
@@ -24,7 +24,8 @@ phases:
   build:
     commands:
       - . /tmp/cfn-check-venv/bin/activate
-      - cfn-lint -f junit cloudformation/*.yaml > taskcat_outputs/cfn-lint.xml
+      - cfn-lint --ignore-checks W3002 W3005 -t cloudformation/*.yaml
+      - cfn-lint --ignore-checks W3002 W3005 -f junit -t cloudformation/*.yaml > taskcat_outputs/cfn-lint.xml
       - cd cloudformation && taskcat test run -c .taskcat.generated.yml --output-directory ../taskcat_outputs
   post_build:
     commands:

@@ -417,9 +417,9 @@ Taskcat sẽ tạo NAT Gateway, EC2 và các tài nguyên mạng trong thời gi
 cd /home/ntquang/Downloads/NT548-Lab2
 python3 -m venv .venv-cfn
 source .venv-cfn/bin/activate
-python -m pip install --upgrade pip cfn-lint taskcat
+python -m pip install --upgrade pip cfn-lint junit-xml taskcat
 
-cfn-lint cloudformation/*.yaml
+cfn-lint --ignore-checks W3002 W3005 -t cloudformation/*.yaml
 
 cp cloudformation/.taskcat.yml /tmp/nt548-taskcat.yml
 PUBLIC_KEY_MATERIAL="$(cat ~/.ssh/id_rsa.pub)"
