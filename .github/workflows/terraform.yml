@@ -1,0 +1,146 @@
+name: Terraform
+
+on:
+  pull_request:
+    paths:
+      - "terraform/**"
+      - ".github/workflows/terraform.yml"
+  push:
+    branches: [main]
+    paths:
+      - "terraform/**"
+      - ".github/workflows/terraform.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+  id-token: write
+
+concurrency:
+  group: terraform-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  TF_IN_AUTOMATION: true
+  TF_INPUT: false
+  TF_WORKING_DIR: terraform
+  AWS_REGION: us-east-1
+
+jobs:
+  plan:
+    name: Terraform plan
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    environment: terraform-plan
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore Terraform state
+        uses: dawidd6/action-download-artifact@v6
+        continue-on-error: true
+        with:
+          workflow: terraform.yml
+          branch: main
+          name: terraform-state
+          path: terraform
+          search_artifacts: true
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Initialize local backend
+        run: terraform init -input=false
+
+      - name: Validate
+        env:
+          TF_VAR_admin_cidr: ${{ secrets.TF_ADMIN_CIDR }}
+          TF_VAR_public_key_path: ${{ runner.temp }}/id_rsa.pub
+          TF_PUBLIC_KEY: ${{ secrets.TF_PUBLIC_KEY }}
+        run: |
+          printf '%s\n' "$TF_PUBLIC_KEY" > "$RUNNER_TEMP/id_rsa.pub"
+          terraform fmt -check -recursive
+          terraform validate
+
+      - name: Plan
+        env:
+          TF_VAR_admin_cidr: ${{ secrets.TF_ADMIN_CIDR }}
+          TF_VAR_public_key_path: ${{ runner.temp }}/id_rsa.pub
+          TF_PUBLIC_KEY: ${{ secrets.TF_PUBLIC_KEY }}
+        run: |
+          printf '%s\n' "$TF_PUBLIC_KEY" > "$RUNNER_TEMP/id_rsa.pub"
+          terraform plan -no-color
+
+  apply:
+    name: Terraform apply
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    environment: terraform-production
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore Terraform state
+        uses: dawidd6/action-download-artifact@v6
+        continue-on-error: true
+        with:
+          workflow: terraform.yml
+          branch: main
+          name: terraform-state
+          path: terraform
+          search_artifacts: true
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Initialize local backend
+        run: terraform init -input=false
+
+      - name: Validate
+        env:
+          TF_VAR_admin_cidr: ${{ secrets.TF_ADMIN_CIDR }}
+          TF_VAR_public_key_path: ${{ runner.temp }}/id_rsa.pub
+          TF_PUBLIC_KEY: ${{ secrets.TF_PUBLIC_KEY }}
+        run: |
+          printf '%s\n' "$TF_PUBLIC_KEY" > "$RUNNER_TEMP/id_rsa.pub"
+          terraform fmt -check -recursive
+          terraform validate
+
+      - name: Apply
+        env:
+          TF_VAR_admin_cidr: ${{ secrets.TF_ADMIN_CIDR }}
+          TF_VAR_public_key_path: ${{ runner.temp }}/id_rsa.pub
+          TF_PUBLIC_KEY: ${{ secrets.TF_PUBLIC_KEY }}
+        run: |
+          printf '%s\n' "$TF_PUBLIC_KEY" > "$RUNNER_TEMP/id_rsa.pub"
+          terraform apply -auto-approve
+
+      - name: Save Terraform state
+        if: always() && !cancelled() && hashFiles('terraform/terraform.tfstate') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-state
+          path: terraform/terraform.tfstate
+          retention-days: 30
+

@@ -1,159 +1,200 @@
-# NT548 – Bài thực hành 01, phần A
+# NT548 Lab 2
 
-Mã nguồn triển khai hạ tầng AWS bằng Terraform và CloudFormation. Cả hai cách đều dùng region `us-east-1`, Ubuntu Server 24.04 LTS x86_64, một public subnet và một private subnet.
+## Mô tả
 
-Hạ tầng gồm VPC `10.0.0.0/16`, Internet Gateway, NAT Gateway, Elastic IP, public/private route table, security groups và hai EC2. Public EC2 nhận SSH từ IP quản trị. Private EC2 chỉ nhận SSH từ public EC2 và không có public IP.
+Dự án triển khai hạ tầng AWS bằng Terraform. Hạ tầng gồm:
 
-NAT Gateway và EC2 có thể phát sinh chi phí AWS. Xóa tài nguyên sau khi kiểm tra.
+- VPC `10.0.0.0/16`
+- Public subnet và private subnet
+- Internet Gateway và NAT Gateway
+- Security groups
+- Hai EC2 Ubuntu 24.04
 
-## Chuẩn bị chung
+Region mặc định: `us-east-1`.
 
-- AWS CLI đã cấu hình credentials.
-- Terraform >= 1.6 nếu chạy bản Terraform.
-- Quyền AWS phù hợp để tạo và xóa VPC, EC2, NAT Gateway, Elastic IP, security groups và CloudFormation.
-- Cặp khóa RSA. Nếu chưa có:
+NAT Gateway và EC2 có thể phát sinh chi phí AWS. Hãy chạy `terraform destroy` sau khi kiểm tra.
+
+## 1. Cài đặt
+
+Cần cài:
+
+- Terraform >= 1.6
+- AWS CLI v2
+- Git
+- OpenSSH client
+
+Kiểm tra:
+
+```bash
+terraform version
+aws --version
+git --version
+ssh -V
+```
+
+## 2. Cấu hình AWS và SSH
+
+Cấu hình AWS CLI:
+
+```bash
+aws configure
+```
+
+Chọn region `us-east-1`, sau đó kiểm tra:
+
+```bash
+aws sts get-caller-identity
+```
+
+Tạo SSH key nếu chưa có:
 
 ```bash
 ssh-keygen -t rsa -b 4096 -f ~/.ssh/id_rsa
+chmod 600 ~/.ssh/id_rsa
 ```
 
-Không đưa private key lên GitHub.
+Không commit AWS credentials hoặc private key vào Git.
 
-## Chạy bằng Terraform
+## 3. Chạy Terraform
+
+Lấy public IP hiện tại:
+
+```bash
+MY_PUBLIC_IP=$(curl -4 -fsS https://ifconfig.me)
+```
+
+Tạo file biến:
 
 ```bash
 cd terraform
 cp terraform.tfvars.example terraform.tfvars
+sed -i "s#203.0.113.10/32#${MY_PUBLIC_IP}/32#" terraform.tfvars
 ```
 
-Mở `terraform.tfvars` và thay `admin_cidr` bằng IPv4 public hiện tại của bạn ở dạng `/32`. Có thể xem IP bằng:
+Kiểm tra `terraform.tfvars`:
 
-```bash
-curl -4 ifconfig.me
+```hcl
+admin_cidr      = "YOUR_PUBLIC_IP/32"
+public_key_path = "~/.ssh/id_rsa.pub"
 ```
 
-Kiểm tra `public_key_path`, sau đó chạy:
+Khởi tạo và kiểm tra:
 
 ```bash
 terraform init
 terraform fmt -recursive
 terraform validate
 terraform plan
-terraform apply
-```
-
-Xem IP và SSH:
-
-```bash
-terraform output public_instance_public_ip
-terraform output private_instance_private_ip
-
-ssh -i ~/.ssh/id_rsa -o IdentitiesOnly=yes \
-  ubuntu@$(terraform output -raw public_instance_public_ip)
-
-ssh -i ~/.ssh/id_rsa -o IdentitiesOnly=yes \
-  -J ubuntu@$(terraform output -raw public_instance_public_ip) \
-  ubuntu@$(terraform output -raw private_instance_private_ip)
-```
-
-Chạy test sau khi `terraform apply` hoàn tất:
-
-```bash
-./tests/test_infrastructure.sh
-```
-
-Test kiểm tra VPC, subnet, Internet Gateway, NAT Gateway, route table, security groups, key pair và hai EC2.
-
-Xóa tài nguyên:
-
-```bash
-terraform destroy
-```
-
-## Chạy bằng CloudFormation
-
-CloudFormation dùng template đơn [cloudformation/standalone.yaml](cloudformation/standalone.yaml), nên không cần S3.
-
-```bash
-cd cloudformation
-export AWS_REGION=us-east-1
-export STACK_NAME=nt548-lab1-cfn-single
-export ADMIN_CIDR=YOUR_PUBLIC_IP/32
-export PUBLIC_KEY_MATERIAL="$(cat ~/.ssh/id_rsa.pub)"
 ```
 
 Triển khai:
 
 ```bash
+terraform apply
+```
+
+Nhập `yes` khi được hỏi.
+
+## 4. Kiểm tra kết quả
+
+Xem thông tin tài nguyên:
+
+```bash
+terraform output
+```
+
+Chạy bộ kiểm thử:
+
+```bash
+chmod +x tests/test_infrastructure.sh
+./tests/test_infrastructure.sh
+```
+
+Kết quả đúng sẽ kết thúc bằng:
+
+```text
+All infrastructure tests passed.
+```
+
+Đăng nhập public EC2:
+
+```bash
+ssh -i ~/.ssh/id_rsa -o IdentitiesOnly=yes \
+  ubuntu@$(terraform output -raw public_instance_public_ip)
+```
+
+Đăng nhập private EC2 thông qua public EC2:
+
+```bash
+ssh -i ~/.ssh/id_rsa -o IdentitiesOnly=yes \
+  -J ubuntu@$(terraform output -raw public_instance_public_ip) \
+  ubuntu@$(terraform output -raw private_instance_private_ip)
+```
+
+## 5. Xóa tài nguyên
+
+Sau khi kiểm tra xong:
+
+```bash
+terraform destroy
+```
+
+Nhập `yes` để xác nhận.
+
+## 6. GitHub Actions
+
+Workflow nằm tại [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml).
+
+- Pull request: chạy `fmt`, `validate` và `plan`
+- Push vào `main`: chạy `terraform apply`
+- Có thể chạy thủ công trên `main`
+
+Workflow dùng `local` backend. File `terraform.tfstate` được lưu trong GitHub Actions Artifact, không dùng S3 hoặc Terraform Cloud.
+
+### Secrets cần tạo
+
+Tạo hai GitHub Environments: `terraform-plan` và `terraform-production`. Thêm các Secrets:
+
+- `AWS_ROLE_ARN`: IAM Role cho GitHub Actions OIDC
+- `TF_ADMIN_CIDR`: public IP dạng `/32`
+- `TF_PUBLIC_KEY`: nội dung file `~/.ssh/id_rsa.pub`
+
+Nên bật approval cho environment `terraform-production`.
+
+## 7. CloudFormation
+
+Template CloudFormation nằm trong thư mục `cloudformation/`. Có thể triển khai bằng:
+
+```bash
+cd cloudformation
 aws cloudformation deploy \
   --template-file standalone.yaml \
-  --stack-name "$STACK_NAME" \
-  --region "$AWS_REGION" \
+  --stack-name nt548-lab1-cfn \
+  --region us-east-1 \
   --parameter-overrides \
-    AdminCidr="$ADMIN_CIDR" \
-    PublicKeyMaterial="$PUBLIC_KEY_MATERIAL" \
+    AdminCidr="YOUR_PUBLIC_IP/32" \
+    PublicKeyMaterial="$(cat ~/.ssh/id_rsa.pub)" \
   --no-fail-on-empty-changeset
-```
-
-Xem output và chạy test:
-
-```bash
-aws cloudformation describe-stacks \
-  --stack-name "$STACK_NAME" \
-  --region "$AWS_REGION" \
-  --query 'Stacks[0].Outputs[*].[OutputKey,OutputValue]' \
-  --output table
-
-STACK_NAME="$STACK_NAME" AWS_REGION="$AWS_REGION" \
-  ./tests/test_infrastructure.sh
-```
-
-Lấy IP và SSH:
-
-```bash
-PUBLIC_IP=$(aws cloudformation describe-stacks \
-  --stack-name "$STACK_NAME" --region "$AWS_REGION" \
-  --query "Stacks[0].Outputs[?OutputKey=='PublicInstancePublicIp'].OutputValue" \
-  --output text)
-
-PRIVATE_IP=$(aws cloudformation describe-stacks \
-  --stack-name "$STACK_NAME" --region "$AWS_REGION" \
-  --query "Stacks[0].Outputs[?OutputKey=='PrivateInstancePrivateIp'].OutputValue" \
-  --output text)
-
-ssh -i ~/.ssh/id_rsa -o IdentitiesOnly=yes ubuntu@"$PUBLIC_IP"
-
-ssh -i ~/.ssh/id_rsa -o IdentitiesOnly=yes \
-  -J ubuntu@"$PUBLIC_IP" ubuntu@"$PRIVATE_IP"
 ```
 
 Xóa stack:
 
 ```bash
 aws cloudformation delete-stack \
-  --stack-name "$STACK_NAME" \
-  --region "$AWS_REGION"
-
-aws cloudformation wait stack-delete-complete \
-  --stack-name "$STACK_NAME" \
-  --region "$AWS_REGION"
+  --stack-name nt548-lab1-cfn \
+  --region us-east-1
 ```
 
-## Cấu trúc thư mục
+## Cấu trúc chính
 
 ```text
 terraform/
+├── main.tf
+├── variables.tf
+├── outputs.tf
 ├── modules/
-├── tests/test_infrastructure.sh
-└── terraform.tfvars.example
+└── tests/test_infrastructure.sh
 
 cloudformation/
-├── standalone.yaml
-├── main.yaml
-├── network.yaml
-├── security-groups.yaml
-├── compute.yaml
-└── tests/test_infrastructure.sh
+└── standalone.yaml
 ```
-
-Các file `main.yaml`, `network.yaml`, `security-groups.yaml` và `compute.yaml` của CloudFormation được giữ lại làm phiên bản nested stack. Quy trình chính trong tài liệu này dùng `standalone.yaml`.
