@@ -87,6 +87,13 @@ terraform validate
 terraform plan
 ```
 
+Quét bảo mật và tuân thủ bằng Checkov nếu đã cài local:
+
+```bash
+pip install checkov
+checkov -d . --framework terraform
+```
+
 Triển khai:
 
 ```bash
@@ -146,6 +153,7 @@ Nhập `yes` để xác nhận.
 Workflow nằm tại [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml).
 
 - Pull request: chạy `fmt`, `validate` và `plan`
+- Checkov: quét lỗi cấu hình bảo mật và tuân thủ trong `terraform/`
 - Push vào `main`: chạy `terraform apply`
 - Có thể chạy thủ công trên `main` với lựa chọn `apply` hoặc `destroy`
 
@@ -162,6 +170,8 @@ Tạo hai GitHub Environments: `terraform-plan` và `terraform-production`. Thê
 - `TF_PUBLIC_KEY`: nội dung file `~/.ssh/id_rsa.pub`
 
 Xóa Secret `AWS_ROLE_ARN` nếu đã tạo trước đó. Các credentials VocLabs có thời hạn, nên phải cập nhật lại ba Secret AWS khi credentials hết hạn. Nên bật approval cho environment `terraform-production`.
+
+Checkov sẽ làm workflow thất bại nếu phát hiện vi phạm. Báo cáo `checkov-report` có thể tải trong phần **Artifacts** của workflow.
 
 ### Xóa tài nguyên bằng GitHub Actions
 
