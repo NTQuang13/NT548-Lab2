@@ -26,6 +26,27 @@ cd terraform
 cp terraform.tfvars.example terraform.tfvars
 ```
 
+Terraform sử dụng S3 để lưu state. Tạo một bucket riêng, duy nhất trên AWS một lần:
+
+```bash
+aws s3api create-bucket \
+  --bucket YOUR_UNIQUE_TF_STATE_BUCKET \
+  --region ap-southeast-1 \
+  --create-bucket-configuration LocationConstraint=ap-southeast-1
+aws s3api put-bucket-versioning \
+  --bucket YOUR_UNIQUE_TF_STATE_BUCKET \
+  --versioning-configuration Status=Enabled
+```
+
+Khởi tạo Terraform với bucket vừa tạo:
+
+```bash
+terraform init \
+  -backend-config="bucket=YOUR_UNIQUE_TF_STATE_BUCKET" \
+  -backend-config="key=nt548-lab1/terraform.tfstate" \
+  -backend-config="region=ap-southeast-1"
+```
+
 Mở `terraform.tfvars` và thay `admin_cidr` bằng IPv4 public hiện tại của bạn ở dạng `/32`. Có thể xem IP bằng:
 
 ```bash
@@ -35,7 +56,6 @@ curl -4 ifconfig.me
 Kiểm tra `public_key_path`, sau đó chạy:
 
 ```bash
-terraform init
 terraform fmt -recursive
 terraform validate
 terraform plan
@@ -69,6 +89,28 @@ Xóa tài nguyên:
 ```bash
 terraform destroy
 ```
+
+## Tự động triển khai bằng GitHub Actions
+
+Workflow [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml) tự động chạy `fmt`, `validate` và `plan` khi mở Pull Request hoặc push lên `main`. Khi push lên `main`, hoặc chọn **Run workflow** trong tab **Actions**, workflow sẽ chạy thêm `terraform apply`.
+
+Trong **Settings → Secrets and variables → Actions**, tạo các Repository secrets sau:
+
+- `AWS_ACCESS_KEY_ID`: AWS access key có quyền quản lý tài nguyên Terraform.
+- `AWS_SECRET_ACCESS_KEY`: AWS secret access key tương ứng.
+- `TF_STATE_BUCKET`: tên S3 bucket đã tạo ở trên.
+- `TF_ADMIN_CIDR`: IPv4 quản trị dạng `/32`, ví dụ `203.0.113.10/32`.
+- `TF_PUBLIC_KEY`: nội dung một public key SSH, lấy bằng `cat ~/.ssh/id_rsa.pub`.
+
+Không lưu private key hoặc file `terraform.tfstate` vào GitHub. Sau khi workflow thành công, xem các output trong bước chạy Terraform hoặc kiểm tra trực tiếp bằng:
+
+```bash
+cd terraform
+terraform output
+./tests/test_infrastructure.sh
+```
+
+Sau khi kiểm tra xong, xóa tài nguyên bằng `terraform destroy` ở máy local hoặc thêm bước destroy thủ công khi cần; không tự động destroy trong workflow.
 
 ## Chạy bằng CloudFormation
 
