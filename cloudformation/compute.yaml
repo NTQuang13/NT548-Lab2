@@ -1,0 +1,46 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: EC2 module for NT548 Lab 1.
+
+Parameters:
+  ProjectName: { Type: String }
+  AmiId: { Type: AWS::EC2::Image::Id }
+  InstanceType: { Type: String, Default: t3.micro }
+  KeyPairName: { Type: String }
+  PublicKeyMaterial: { Type: String, NoEcho: true }
+  PublicSubnetId: { Type: AWS::EC2::Subnet::Id }
+  PrivateSubnetId: { Type: AWS::EC2::Subnet::Id }
+  PublicSecurityGroupId: { Type: AWS::EC2::SecurityGroup::Id }
+  PrivateSecurityGroupId: { Type: AWS::EC2::SecurityGroup::Id }
+
+Resources:
+  KeyPair:
+    Type: AWS::EC2::KeyPair
+    Properties:
+      KeyName: !Ref KeyPairName
+      PublicKeyMaterial: !Ref PublicKeyMaterial
+      Tags: [{ Key: Name, Value: !Ref KeyPairName }]
+  PublicInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref PublicSubnetId
+      SecurityGroupIds: [!Ref PublicSecurityGroupId]
+      KeyName: !Ref KeyPairName
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-public-ec2' }]
+  PrivateInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref PrivateSubnetId
+      SecurityGroupIds: [!Ref PrivateSecurityGroupId]
+      KeyName: !Ref KeyPairName
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-private-ec2' }]
+
+Outputs:
+  KeyPairName: { Value: !Ref KeyPair }
+  PublicInstanceId: { Value: !Ref PublicInstance }
+  PublicInstancePublicIp: { Value: !GetAtt PublicInstance.PublicIp }
+  PrivateInstanceId: { Value: !Ref PrivateInstance }
+  PrivateInstancePrivateIp: { Value: !GetAtt PrivateInstance.PrivateIp }

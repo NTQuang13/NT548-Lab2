@@ -1,0 +1,50 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Security group module for NT548 Lab 1.
+
+Parameters:
+  ProjectName: { Type: String }
+  VpcId: { Type: AWS::EC2::VPC::Id }
+  AdminCidr: { Type: String }
+
+Resources:
+  DefaultSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Default security group for the lab VPC
+      VpcId: !Ref VpcId
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-default-sg' }]
+  PublicSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: SSH only from the administrator IP
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - Description: SSH from administrator
+          IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Ref AdminCidr
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-public-sg' }]
+  PrivateSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: SSH only from the public EC2 security group
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - Description: SSH from public EC2
+          IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          SourceSecurityGroupId: !Ref PublicSecurityGroup
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+      Tags: [{ Key: Name, Value: !Sub '${ProjectName}-private-sg' }]
+
+Outputs:
+  DefaultSecurityGroupId: { Value: !Ref DefaultSecurityGroup }
+  PublicSecurityGroupId: { Value: !Ref PublicSecurityGroup }
+  PrivateSecurityGroupId: { Value: !Ref PrivateSecurityGroup }

@@ -1,0 +1,16 @@
+# Terraform generated files and local variables
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+*.tfplan
+crash.log
+crash.*.log
+
+# CloudFormation generated package
+cloudformation/packaged.yaml
+
+# Local credentials and keys
+*.pem
+*.key
