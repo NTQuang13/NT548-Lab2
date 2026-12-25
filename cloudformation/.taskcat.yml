@@ -8,5 +8,6 @@ tests:
     template: standalone.yaml
     parameters:
       ProjectName: nt548-lab1-taskcat
+      KeyPairName: nt548-lab1-taskcat-$[taskcat_genuuid]
       AdminCidr: 0.0.0.0/32
       PublicKeyMaterial: placeholder

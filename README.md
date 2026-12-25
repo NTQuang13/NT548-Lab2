@@ -274,13 +274,84 @@ deactivate
 
 ### Chạy cfn-lint và Taskcat bằng AWS CodeBuild
 
-File [buildspec.yml](buildspec.yml) cài `cfn-lint` và `taskcat`, kiểm tra template, sau đó chạy Taskcat cho `cloudformation/standalone.yaml`. Taskcat tạo stack kiểm thử tại `ap-southeast-1` và tự xóa stack sau khi test thành công.
+File [buildspec.yml](buildspec.yml) cài `cfn-lint` và `taskcat`, kiểm tra template, sau đó chạy Taskcat cho `cloudformation/standalone.yaml`. Taskcat tạo stack kiểm thử tại `ap-southeast-1` với tên key pair riêng cho mỗi lần chạy và tự xóa stack sau khi test thành công.
 
 1. Push `buildspec.yml`, `cloudformation/.taskcat.yml` và mã nguồn lên GitHub.
 2. Mở **AWS CodeBuild → Create build project**.
 3. Chọn source là repository GitHub và branch `main`.
 4. Chọn managed image Ubuntu/Standard, runtime Docker và dùng buildspec ở thư mục gốc (`buildspec.yml`).
 5. Tạo hoặc chọn CodeBuild service role có quyền chạy CloudFormation và tạo/xóa các tài nguyên EC2, VPC, security group, Elastic IP, NAT Gateway và S3.
+
+Taskcat cần tạo bucket tạm có tên bắt đầu bằng `tcat-`. Nếu build báo `s3:CreateBucket AccessDenied`, thêm inline policy sau vào CodeBuild service role:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "s3:CreateBucket",
+      "Resource": "*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket",
+        "s3:GetBucketLocation",
+        "s3:PutBucketVersioning",
+        "s3:PutBucketAcl",
+        "s3:PutBucketTagging",
+        "s3:PutBucketPolicy",
+        "s3:DeleteBucketPolicy",
+        "s3:DeleteBucket"
+      ],
+      "Resource": "arn:aws:s3:::tcat-*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": "arn:aws:s3:::tcat-*/*"
+    }
+  ]
+}
+```
+
+Vào **IAM → Roles → codebuild-lab2-service-role → Add permissions → Create inline policy**, chọn **JSON**, dán policy trên và lưu lại. Sau đó chạy lại build. Role cũng cần các quyền CloudFormation/EC2/VPC tương ứng để Taskcat tạo stack kiểm thử.
+
+Nếu build báo thiếu `cloudformation:CreateStack`, `cloudformation:DeleteStack` hoặc `cloudformation:ListStacks`, gắn thêm managed policy `AWSCloudFormationFullAccess` cho role. Vì template tạo EC2, VPC, NAT Gateway và security groups, gắn thêm `AmazonEC2FullAccess` cho bài lab để CloudFormation có quyền tạo các tài nguyên này.
+
+Template sử dụng public SSM Parameter để lấy AMI Ubuntu. Nếu build báo thiếu `ssm:GetParameters`, thêm inline policy sau:
+
+```json
+{
+  "Effect": "Allow",
+  "Action": [
+    "ssm:GetParameters",
+    "ssm:DeleteParameter"
+  ],
+  "Resource": [
+    "arn:aws:ssm:ap-southeast-1::parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id",
+    "arn:aws:ssm:ap-southeast-1:680780727991:parameter/ec2/keypair/*"
+  ]
+}
+```
+
+Hoặc gắn managed policy `AmazonSSMFullAccess` cho `codebuild-lab2-service-role` (quyền rộng hơn).
+
+Nếu Taskcat đã để lại stack ở trạng thái `DELETE_FAILED`, sau khi cập nhật quyền hãy xóa lại stack đó trước khi chạy build mới:
+
+```bash
+aws cloudformation delete-stack \
+  --stack-name tCaT-nt548-lab1-cfn-default-2916e64e17db496ca176230785cfe79b \
+  --region ap-southeast-1
+```
+
+Kiểm tra stack đã được xóa bằng `aws cloudformation wait stack-delete-complete --stack-name <tên-stack> --region ap-southeast-1`. Nếu xóa vẫn lỗi, xem mục **Events** của stack trong CloudFormation để biết tài nguyên và quyền còn thiếu.
+
 6. Thêm environment variables trong CodeBuild:
 
    - `CFN_ADMIN_CIDR`: IPv4 quản trị dạng `/32`, ví dụ `203.0.113.10/32`.
