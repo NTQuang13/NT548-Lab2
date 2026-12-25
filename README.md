@@ -19,8 +19,25 @@ Cần chuẩn bị:
 - Tài khoản AWS và quyền tạo/xóa VPC, EC2, NAT Gateway, Elastic IP, security group và S3.
 - AWS CLI.
 - Terraform phiên bản `>= 1.6.0`.
-- Python 3 và `venv` để chạy Checkov local.
+- Python 3 và `venv` để chạy Checkov local; Python 3.11 để chạy Taskcat local.
 - Git.
+- `curl` để lấy IPv4 public cho quy tắc SSH.
+
+Trên Ubuntu, cài các công cụ hệ thống:
+
+```bash
+sudo apt update
+sudo apt install -y git curl python3-venv
+```
+
+Cài [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) và [Terraform](https://developer.hashicorp.com/terraform/install) theo hệ điều hành của bạn. Phần CloudFormation cần Python 3.11; nếu máy chưa có `python3.11`, cài bản này trước khi tạo `.cfn-venv`. Kiểm tra công cụ:
+
+```bash
+git --version
+python3 --version
+python3.11 --version
+curl --version
+```
 
 Kiểm tra AWS CLI và Terraform:
 
@@ -36,7 +53,12 @@ Nếu chưa cấu hình AWS CLI:
 aws configure
 ```
 
-Chọn region mặc định là `ap-southeast-1`.
+Chọn region mặc định là `ap-southeast-1`. Kiểm tra tài khoản và region trước khi triển khai:
+
+```bash
+aws configure get region
+aws sts get-caller-identity --query Account --output text
+```
 
 Tạo SSH key nếu máy chưa có:
 
@@ -314,77 +336,9 @@ File [buildspec.yml](buildspec.yml) cài `cfn-lint` và `taskcat`, kiểm tra te
 2. Mở **AWS CodeBuild → Create build project**.
 3. Chọn source là repository GitHub và branch `main`.
 4. Chọn managed image Ubuntu/Standard, runtime Docker và dùng buildspec ở thư mục gốc (`buildspec.yml`).
-5. Tạo hoặc chọn CodeBuild service role có quyền chạy CloudFormation và tạo/xóa các tài nguyên EC2, VPC, security group, Elastic IP, NAT Gateway và S3.
+5. Tạo hoặc chọn **CodeBuild service role** (ví dụ `codebuild-lab2-service-role`). Trong **IAM → Roles → role này → Add permissions → Attach policies**, gắn bốn managed policies cho bài lab: `AWSCloudFormationFullAccess`, `AmazonEC2FullAccess`, `AmazonSSMFullAccess` và `AmazonS3FullAccess`. Các quyền này phục vụ tạo/xóa stack, EC2/VPC, đọc AMI từ SSM và bucket tạm `tcat-*` của Taskcat. Giữ policy mặc định của CodeBuild để ghi log và đọc artifact. Kiểm tra đúng tên role trong cấu hình CodeBuild; đây là các quyền rộng dành cho role bài lab.
 
-Taskcat cần tạo bucket tạm có tên bắt đầu bằng `tcat-`. Nếu build báo `s3:CreateBucket AccessDenied`, thêm inline policy sau vào CodeBuild service role:
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": "s3:CreateBucket",
-      "Resource": "*"
-    },
-    {
-      "Effect": "Allow",
-      "Action": [
-        "s3:ListBucket",
-        "s3:GetBucketLocation",
-        "s3:PutBucketVersioning",
-        "s3:PutBucketAcl",
-        "s3:PutBucketTagging",
-        "s3:PutBucketPolicy",
-        "s3:DeleteBucketPolicy",
-        "s3:DeleteBucket"
-      ],
-      "Resource": "arn:aws:s3:::tcat-*"
-    },
-    {
-      "Effect": "Allow",
-      "Action": [
-        "s3:PutObject",
-        "s3:GetObject",
-        "s3:DeleteObject"
-      ],
-      "Resource": "arn:aws:s3:::tcat-*/*"
-    }
-  ]
-}
-```
-
-Vào **IAM → Roles → codebuild-lab2-service-role → Add permissions → Create inline policy**, chọn **JSON**, dán policy trên và lưu lại. Sau đó chạy lại build. Role cũng cần các quyền CloudFormation/EC2/VPC tương ứng để Taskcat tạo stack kiểm thử.
-
-Nếu build báo thiếu `cloudformation:CreateStack`, `cloudformation:DeleteStack` hoặc `cloudformation:ListStacks`, gắn thêm managed policy `AWSCloudFormationFullAccess` cho role. Vì template tạo EC2, VPC, NAT Gateway và security groups, gắn thêm `AmazonEC2FullAccess` cho bài lab để CloudFormation có quyền tạo các tài nguyên này.
-
-Template sử dụng public SSM Parameter để lấy AMI Ubuntu. Nếu build báo thiếu `ssm:GetParameters`, thêm inline policy sau:
-
-```json
-{
-  "Effect": "Allow",
-  "Action": [
-    "ssm:GetParameters",
-    "ssm:DeleteParameter"
-  ],
-  "Resource": [
-    "arn:aws:ssm:ap-southeast-1::parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id",
-    "arn:aws:ssm:ap-southeast-1:680780727991:parameter/ec2/keypair/*"
-  ]
-}
-```
-
-Hoặc gắn managed policy `AmazonSSMFullAccess` cho `codebuild-lab2-service-role` (quyền rộng hơn).
-
-Nếu Taskcat đã để lại stack ở trạng thái `DELETE_FAILED`, sau khi cập nhật quyền hãy xóa lại stack đó trước khi chạy build mới:
-
-```bash
-aws cloudformation delete-stack \
-  --stack-name tCaT-nt548-lab1-cfn-default-2916e64e17db496ca176230785cfe79b \
-  --region ap-southeast-1
-```
-
-Kiểm tra stack đã được xóa bằng `aws cloudformation wait stack-delete-complete --stack-name <tên-stack> --region ap-southeast-1`. Nếu xóa vẫn lỗi, xem mục **Events** của stack trong CloudFormation để biết tài nguyên và quyền còn thiếu.
+Nếu build cũ để lại stack `DELETE_FAILED`, xem **CloudFormation → Stacks → Events**, xử lý quyền còn thiếu rồi xóa lại stack đó trước khi chạy build mới.
 
 6. Thêm environment variables trong CodeBuild:
 
@@ -416,11 +370,36 @@ Pipeline dùng `buildspec.yml` để chạy cfn-lint và Taskcat, rồi dùng [d
 
    Nếu remote `codecommit` đã có, bỏ qua lệnh `git remote add`. Nếu đã commit các file, bỏ qua `git add` và `git commit`. Khi `git push` hỏi **Username** và **Password**, nhập cặp Git credentials vừa tạo. Kiểm tra repository `NT548-Lab2` trên CodeCommit có branch `main` và các file mã nguồn; không đưa credentials vào Git hoặc README.
 
-2. Vào **CodePipeline → Create pipeline** tại `ap-southeast-1`. Chọn pipeline tùy chỉnh, tạo service role theo mặc định. Ở **Source**, chọn **AWS CodeCommit**, repository `NT548-Lab2`, branch `main`, định dạng đầu ra mặc định và đặt tên output artifact là `SourceArtifact`.
-3. Ở **Build**, chọn **AWS CodeBuild**. Tạo một project dùng nguồn **CodePipeline**, buildspec mặc định `buildspec.yml`; có thể dùng lại service role của CodeBuild ở mục trên. Đặt environment variables `CFN_ADMIN_CIDR` (ví dụ `203.0.113.10/32`) và `CFN_PUBLIC_KEY` (nội dung khóa công khai `~/.ssh/id_rsa.pub`). Input artifact là `SourceArtifact`; không cần output artifact. Role phải có quyền Taskcat và CloudFormation/EC2 như mục CodeBuild ở trên.
-4. Sau khi tạo pipeline, chọn **Edit → Add stage** tên `Deploy`; thêm action **AWS CodeBuild**, chọn lại project vừa tạo, input artifact `SourceArtifact`, và đặt **Buildspec override** là `deployspec.yml`. Lưu pipeline rồi chọn **Release change** để chạy đủ ba stage. Stage Deploy dùng cùng environment variables và role của project để tạo hoặc cập nhật stack `nt548-lab1-cfn-pipeline`.
+2. Vào **CodePipeline → Create pipeline → Build custom pipeline** tại `ap-southeast-1`. Đặt tên pipeline, tạo service role mặc định và dùng S3 artifact bucket mặc định. Ở **Source**, chọn **AWS CodeCommit**, repository `NT548-Lab2`, branch `main`, output artifact `SourceArtifact` (định dạng ZIP mặc định).
+3. Ở **Build**, chọn **AWS CodeBuild** rồi chọn CodeBuild project đã có hoặc **Create project**. Project dùng `buildspec.yml`, role và hai environment variables `CFN_ADMIN_CIDR` (IPv4 `/32`) và `CFN_PUBLIC_KEY` (nội dung `~/.ssh/id_rsa.pub`) như mục CodeBuild ở trên. Input artifact là `SourceArtifact`; không cần output artifact. Mục **Source: CodePipeline** của project có nghĩa là CodeBuild nhận mã từ stage Source của pipeline. Nếu dùng project có webhook GitHub, tắt webhook để tránh build trùng.
+4. Chọn **Skip test stage**, sau đó **Skip deploy stage** và **Create pipeline**. Nút Skip deploy xuất hiện khi đã thêm Build. Mở pipeline vừa tạo → **Edit → Add stage**, đặt tên `Deploy`. Thêm action loại **Build**, provider **AWS CodeBuild**: đặt tên `DeployCloudFormation`, chọn cùng project ở bước 3, input `SourceArtifact`, không cần output, đặt **Buildspec override** là `deployspec.yml`. Lưu action và pipeline, rồi chọn **Release change**.
 
-Mỗi lần push commit mới lên `main` của CodeCommit, pipeline tự chạy theo thứ tự **Source → Build → Deploy**. Xem trạng thái từng stage ở **CodePipeline → Pipelines → pipeline vừa tạo**; xem chi tiết lỗi ở **CodeBuild → Build history**. Khi Deploy thành công, vào **CloudFormation → Stacks → nt548-lab1-cfn-pipeline → Outputs** để kiểm tra VPC, EC2 và IP. Muốn chạy lại khi không đổi mã, chọn **Release change** trong CodePipeline.
+CodePipeline có service role riêng để đọc CodeCommit và gọi CodeBuild; bốn managed policies ở trên thuộc **CodeBuild service role**. Nếu action Build hoặc Deploy có **Service role override** và báo thiếu `iam:PassRole`, bỏ override để dùng role mặc định của CodeBuild project. Nếu cần giữ override, vào **IAM → Roles → CodePipeline service role → Add permissions → Create inline policy** và cho phép pass đúng CodeBuild role (thay `YOUR_ACCOUNT_ID` và tên/path role bằng giá trị trong thông báo lỗi):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": "iam:PassRole",
+    "Resource": "arn:aws:iam::YOUR_ACCOUNT_ID:role/service-role/codebuild-lab2-service-role",
+    "Condition": { "StringEquals": { "iam:PassedToService": "codebuild.amazonaws.com" } }
+  }]
+}
+```
+
+### Kiểm tra kết quả CodePipeline
+
+Trong **CodePipeline → pipeline vừa tạo**, cả ba stage **Source → Build → Deploy** phải hiện **Succeeded**. Chọn **Details** ở Build hoặc Deploy để xem CodeBuild logs: Build phải qua cfn-lint và Taskcat; Deploy phải chạy `aws cloudformation deploy` thành công. Kiểm tra stack bằng AWS Console tại **CloudFormation → Stacks → nt548-lab1-cfn-pipeline → Outputs** hoặc từ thư mục gốc repository:
+
+```bash
+aws cloudformation describe-stacks --stack-name nt548-lab1-cfn-pipeline \
+  --region ap-southeast-1 --query 'Stacks[0].[StackStatus,Outputs]' --output json
+STACK_NAME=nt548-lab1-cfn-pipeline AWS_REGION=ap-southeast-1 \
+  ./cloudformation/tests/test_infrastructure.sh
+```
+
+Stack thành công có trạng thái `CREATE_COMPLETE` hoặc `UPDATE_COMPLETE`; script in các dòng `PASS` và kết thúc bằng `All CloudFormation infrastructure tests passed.`. Mỗi commit mới được push lên `main` của CodeCommit sẽ tự kích hoạt pipeline. Nếu không đổi mã, chọn **Release change** để chạy lại.
 
 ## Cấu trúc thư mục
 
