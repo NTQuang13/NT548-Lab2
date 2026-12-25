@@ -1,5 +1,6 @@
 project:
   name: nt548-lab1-cfn
+  package_lambda: false
   regions:
     - ap-southeast-1
 

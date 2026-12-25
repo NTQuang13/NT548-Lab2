@@ -1,0 +1,23 @@
+version: 0.2
+
+env:
+  variables:
+    AWS_DEFAULT_REGION: ap-southeast-1
+
+phases:
+  pre_build:
+    commands:
+      - test -n "$CFN_ADMIN_CIDR"
+      - test -n "$CFN_PUBLIC_KEY"
+  build:
+    commands:
+      - |
+        aws cloudformation deploy \
+          --template-file cloudformation/standalone.yaml \
+          --stack-name nt548-lab1-cfn-pipeline \
+          --region ap-southeast-1 \
+          --parameter-overrides \
+            AdminCidr="$CFN_ADMIN_CIDR" \
+            PublicKeyMaterial="$CFN_PUBLIC_KEY" \
+            KeyPairName=nt548-lab1-pipeline-rsa \
+          --no-fail-on-empty-changeset

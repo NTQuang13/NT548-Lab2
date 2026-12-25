@@ -1,6 +1,6 @@
 # NT548 – Bài thực hành 01
 
-Mã nguồn triển khai hạ tầng AWS bằng Terraform và CloudFormation. Tài liệu này hướng dẫn hoàn thành phần Terraform và GitHub Actions trước; phần CloudFormation được đặt ở cuối để thực hiện sau.
+Mã nguồn triển khai hạ tầng AWS bằng Terraform và CloudFormation. Thực hiện lần lượt: triển khai bằng Terraform, tự động hóa bằng GitHub Actions, rồi kiểm tra bảo mật bằng Checkov. Phần CloudFormation nằm ở cuối.
 
 Hạ tầng Terraform tạo:
 
@@ -89,35 +89,11 @@ terraform init \
   -backend-config="region=ap-southeast-1"
 ```
 
-## 4. Kiểm tra mã Terraform bằng Checkov
+## 4. Triển khai bằng Terraform local
 
-Cài Checkov local:
-
-```bash
-cd ..
-python3 -m venv .checkov-venv
-source .checkov-venv/bin/activate
-python -m pip install --upgrade pip checkov
-```
-
-Chạy kiểm tra từ thư mục gốc repository:
+Trong thư mục `terraform` sau bước 3, chạy:
 
 ```bash
-checkov -d terraform --framework terraform
-```
-
-Thoát môi trường Python sau khi kiểm tra:
-
-```bash
-deactivate
-```
-
-## 5. Chạy Terraform local
-
-Quay lại thư mục Terraform:
-
-```bash
-cd terraform
 terraform fmt -recursive
 terraform validate
 terraform plan
@@ -149,7 +125,7 @@ ssh -i ~/.ssh/id_rsa -o IdentitiesOnly=yes \
   ubuntu@$(terraform output -raw private_instance_private_ip)
 ```
 
-## 6. Kiểm tra kết quả triển khai
+## 5. Kiểm tra kết quả triển khai
 
 Chạy test có sẵn:
 
@@ -167,16 +143,17 @@ terraform output public_instance_public_ip
 terraform output private_instance_private_ip
 ```
 
-## 7. Tự động kiểm tra và triển khai bằng GitHub Actions
+## 6. Tự động triển khai bằng GitHub Actions
 
-Workflow [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml) chạy theo thứ tự:
+Workflow [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml) tự chạy Terraform theo thứ tự:
 
-1. Checkov kiểm tra bảo mật và tuân thủ mã Terraform.
-2. `terraform init`.
-3. `terraform fmt -check`.
-4. `terraform validate`.
-5. `terraform plan`.
-6. `terraform apply` khi push vào `main` hoặc chạy workflow thủ công.
+1. `terraform init`.
+2. `terraform fmt -check`.
+3. `terraform validate`.
+4. `terraform plan`.
+5. `terraform apply` khi push vào `main` hoặc chạy workflow thủ công.
+
+Workflow còn chạy Checkov trước các lệnh Terraform; xem mục 7.
 
 Workflow chạy khi:
 
@@ -220,6 +197,22 @@ Cách này dùng khi muốn chạy lại Checkov/Terraform, triển khai lại s
 
 Sau khi workflow thành công, có thể kiểm tra lại từ máy local bằng `terraform output` và `./tests/test_infrastructure.sh`. Máy local phải được khởi tạo cùng S3 backend ở mục 3.
 
+## 7. Tích hợp Checkov để kiểm tra Terraform
+
+Workflow ở mục 6 đã có bước **Checkov security scan** chạy trước `terraform init`. Bước này kiểm tra mã trong `terraform/`; cấu hình `soft_fail: true` nên kết quả Checkov được báo trong log nhưng không làm dừng bước triển khai.
+
+Để kiểm tra tương tự trên máy local, chạy từ thư mục gốc repository:
+
+```bash
+python3 -m venv .checkov-venv
+source .checkov-venv/bin/activate
+python -m pip install --upgrade pip checkov
+checkov -d terraform --framework terraform
+deactivate
+```
+
+Xem kết quả trên GitHub tại **Actions → Terraform → lần chạy mới nhất → Checkov security scan**.
+
 ## 8. Xóa tài nguyên Terraform
 
 Sau khi hoàn tất kiểm tra:
@@ -233,9 +226,48 @@ Nhập `yes` khi được hỏi xác nhận.
 
 ## 9. Phần tiếp theo: CloudFormation
 
-Sau khi hoàn thành phần Terraform, có thể kiểm tra và triển khai CloudFormation bằng template đơn [cloudformation/standalone.yaml](cloudformation/standalone.yaml). Phần này không dùng Terraform state.
+Sau khi hoàn thành phần Terraform, thực hiện lần lượt: triển khai CloudFormation thủ công, kiểm tra bằng CodeBuild với cfn-lint và Taskcat, rồi tự động hóa bằng CodePipeline từ CodeCommit. Phần này dùng template đơn [cloudformation/standalone.yaml](cloudformation/standalone.yaml) và không dùng Terraform state.
 
-### Cài đặt công cụ kiểm tra local
+### Bước 1. Triển khai CloudFormation thủ công
+
+Từ thư mục gốc repository, chuẩn bị thông số:
+
+```bash
+cd cloudformation
+export AWS_REGION=ap-southeast-1
+export STACK_NAME=nt548-lab1-cfn-single
+export ADMIN_CIDR="$(curl -4 ifconfig.me)/32"
+export PUBLIC_KEY_MATERIAL="$(cat ~/.ssh/id_rsa.pub)"
+```
+
+Triển khai stack:
+
+```bash
+aws cloudformation deploy \
+  --template-file standalone.yaml \
+  --stack-name "$STACK_NAME" \
+  --region "$AWS_REGION" \
+  --parameter-overrides \
+    AdminCidr="$ADMIN_CIDR" \
+    PublicKeyMaterial="$PUBLIC_KEY_MATERIAL" \
+    KeyPairName=nt548-lab1-cfn-manual-rsa \
+  --no-fail-on-empty-changeset
+```
+
+Kiểm tra kết quả triển khai:
+
+```bash
+aws cloudformation describe-stacks --stack-name "$STACK_NAME" --region "$AWS_REGION" \
+  --query 'Stacks[0].[StackStatus,Outputs]' --output json
+./tests/test_infrastructure.sh
+cd ..
+```
+
+Stack thành công có trạng thái `CREATE_COMPLETE` hoặc `UPDATE_COMPLETE`; script kiểm tra VPC, mạng, security groups, key pair và EC2. Stack thủ công có tên riêng với stack do CodePipeline triển khai ở bước 3.
+
+### Bước 2. Kiểm tra bằng AWS CodeBuild với cfn-lint và Taskcat
+
+Nếu muốn thử hai công cụ trên máy local trước, từ thư mục gốc repository chạy:
 
 ```bash
 python3.11 -m venv .cfn-venv
@@ -265,6 +297,8 @@ Chạy Taskcat:
 taskcat test run
 ```
 
+Template không có Lambda, nên [cloudformation/.taskcat.yml](cloudformation/.taskcat.yml) đặt `package_lambda: false`; Taskcat không cần kết nối Docker. Cảnh báo `pkg_resources is deprecated` không làm lệnh thất bại.
+
 Kết quả được ghi trong thư mục `taskcat_outputs/`. Xóa môi trường Python sau khi kiểm tra:
 
 ```bash
@@ -272,7 +306,7 @@ cd ..
 deactivate
 ```
 
-### Chạy cfn-lint và Taskcat bằng AWS CodeBuild
+#### Chạy cfn-lint và Taskcat bằng AWS CodeBuild
 
 File [buildspec.yml](buildspec.yml) cài `cfn-lint` và `taskcat`, kiểm tra template, sau đó chạy Taskcat cho `cloudformation/standalone.yaml`. Taskcat tạo stack kiểm thử tại `ap-southeast-1` với tên key pair riêng cho mỗi lần chạy và tự xóa stack sau khi test thành công.
 
@@ -361,30 +395,26 @@ Kiểm tra stack đã được xóa bằng `aws cloudformation wait stack-delete
 
 Xem kết quả tại **CodeBuild → Build projects → tên project → Build history → Build logs**. Build thành công khi hai bước `cfn-lint` và `taskcat test run` đều thành công. `cfn-lint` kiểm tra template; Taskcat kiểm tra khả năng tạo stack thực tế.
 
-### Triển khai CloudFormation thủ công
+### Bước 3. Tự động build và deploy bằng CodePipeline từ CodeCommit
 
-Nếu muốn triển khai stack thật bằng AWS CLI:
+Pipeline dùng `buildspec.yml` để chạy cfn-lint và Taskcat, rồi dùng [deployspec.yml](deployspec.yml) để triển khai `cloudformation/standalone.yaml`. Dùng cùng một CodeBuild project cho hai stage.
 
-```bash
-cd cloudformation
-export AWS_REGION=ap-southeast-1
-export STACK_NAME=nt548-lab1-cfn-single
-export ADMIN_CIDR=YOUR_PUBLIC_IP/32
-export PUBLIC_KEY_MATERIAL="$(cat ~/.ssh/id_rsa.pub)"
-```
+1. Trong **CodeCommit** (region `ap-southeast-1`), tạo repository `NT548-Lab2`. Cấu hình Git credentials cho CodeCommit trong IAM, sau đó push branch `main` từ thư mục dự án:
 
-Triển khai stack:
+   ```bash
+   git add README.md buildspec.yml deployspec.yml cloudformation/
+   git commit -m "Add CodePipeline deployment"
+   git remote add codecommit https://git-codecommit.ap-southeast-1.amazonaws.com/v1/repos/NT548-Lab2
+   git push codecommit main
+   ```
 
-```bash
-aws cloudformation deploy \
-  --template-file standalone.yaml \
-  --stack-name "$STACK_NAME" \
-  --region "$AWS_REGION" \
-  --parameter-overrides \
-    AdminCidr="$ADMIN_CIDR" \
-    PublicKeyMaterial="$PUBLIC_KEY_MATERIAL" \
-  --no-fail-on-empty-changeset
-```
+   Nếu remote `codecommit` đã có, bỏ qua lệnh `git remote add`. Nếu đã commit các file, bỏ qua `git add` và `git commit`.
+
+2. Vào **CodePipeline → Create pipeline** tại `ap-southeast-1`. Chọn pipeline tùy chỉnh, tạo service role theo mặc định. Ở **Source**, chọn **AWS CodeCommit**, repository `NT548-Lab2`, branch `main`, định dạng đầu ra mặc định và đặt tên output artifact là `SourceArtifact`.
+3. Ở **Build**, chọn **AWS CodeBuild**. Tạo một project dùng nguồn **CodePipeline**, buildspec mặc định `buildspec.yml`; có thể dùng lại service role của CodeBuild ở mục trên. Đặt environment variables `CFN_ADMIN_CIDR` (ví dụ `203.0.113.10/32`) và `CFN_PUBLIC_KEY` (nội dung khóa công khai `~/.ssh/id_rsa.pub`). Input artifact là `SourceArtifact`; không cần output artifact. Role phải có quyền Taskcat và CloudFormation/EC2 như mục CodeBuild ở trên.
+4. Sau khi tạo pipeline, chọn **Edit → Add stage** tên `Deploy`; thêm action **AWS CodeBuild**, chọn lại project vừa tạo, input artifact `SourceArtifact`, và đặt **Buildspec override** là `deployspec.yml`. Lưu pipeline rồi chọn **Release change** để chạy đủ ba stage. Stage Deploy dùng cùng environment variables và role của project để tạo hoặc cập nhật stack `nt548-lab1-cfn-pipeline`.
+
+Mỗi lần push commit mới lên `main` của CodeCommit, pipeline tự chạy theo thứ tự **Source → Build → Deploy**. Xem trạng thái từng stage ở **CodePipeline → Pipelines → pipeline vừa tạo**; xem chi tiết lỗi ở **CodeBuild → Build history**. Khi Deploy thành công, vào **CloudFormation → Stacks → nt548-lab1-cfn-pipeline → Outputs** để kiểm tra VPC, EC2 và IP. Muốn chạy lại khi không đổi mã, chọn **Release change** trong CodePipeline.
 
 ## Cấu trúc thư mục
 
@@ -408,4 +438,5 @@ cloudformation/
 └── terraform.yml
 
 buildspec.yml
+deployspec.yml
 ```
