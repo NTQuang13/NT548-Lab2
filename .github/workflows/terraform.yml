@@ -27,6 +27,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Checkov security scan
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: terraform
+          framework: terraform
+          quiet: true
+          soft_fail: true
+
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
@@ -46,7 +54,7 @@ jobs:
 
       - name: Terraform init
         working-directory: terraform
-        run: terraform init -input=false -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" -backend-config="key=nt548-lab1/terraform.tfstate" -backend-config="region=ap-southeast-1"
+        run: terraform init -input=false -reconfigure -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" -backend-config="key=nt548-lab1/terraform.tfstate" -backend-config="region=ap-southeast-1"
 
       - name: Terraform format check
         working-directory: terraform

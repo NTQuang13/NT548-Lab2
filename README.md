@@ -42,6 +42,7 @@ Khởi tạo Terraform với bucket vừa tạo:
 
 ```bash
 terraform init \
+  -reconfigure \
   -backend-config="bucket=YOUR_UNIQUE_TF_STATE_BUCKET" \
   -backend-config="key=nt548-lab1/terraform.tfstate" \
   -backend-config="region=ap-southeast-1"
@@ -92,7 +93,19 @@ terraform destroy
 
 ## Tự động triển khai bằng GitHub Actions
 
-Workflow [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml) tự động chạy `fmt`, `validate` và `plan` khi mở Pull Request hoặc push lên `main`. Khi push lên `main`, hoặc chọn **Run workflow** trong tab **Actions**, workflow sẽ chạy thêm `terraform apply`.
+Workflow [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml) chạy Checkov để kiểm tra bảo mật/tuân thủ Terraform, sau đó chạy `fmt`, `validate` và `plan` khi mở Pull Request hoặc push lên `main`. Khi push lên `main`, hoặc chọn **Run workflow** trong tab **Actions**, workflow sẽ chạy thêm `terraform apply`.
+
+Có thể chạy Checkov ở máy local bằng:
+
+```bash
+python3 -m venv .checkov-venv
+source .checkov-venv/bin/activate
+python -m pip install --upgrade pip checkov
+checkov -d terraform --framework terraform
+deactivate
+```
+
+Kết quả Checkov được hiển thị trong log GitHub Actions. Workflow vẫn tiếp tục để phục vụ bài lab nếu Checkov phát hiện cảnh báo.
 
 Trong **Settings → Secrets and variables → Actions**, tạo các Repository secrets sau:
 

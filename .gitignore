@@ -14,3 +14,4 @@ cloudformation/packaged.yaml
 # Local credentials and keys
 *.pem
 *.key
+.checkov-venv/
