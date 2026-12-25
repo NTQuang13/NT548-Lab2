@@ -1,44 +1,85 @@
 # NT548 – Bài thực hành 01
 
-Mã nguồn triển khai hạ tầng AWS bằng Terraform và CloudFormation. Cả hai cách đều dùng region `ap-southeast-1`, Ubuntu Server 24.04 LTS x86_64, một public subnet và một private subnet.
+Mã nguồn triển khai hạ tầng AWS bằng Terraform và CloudFormation. Tài liệu này hướng dẫn hoàn thành phần Terraform và GitHub Actions trước; phần CloudFormation được đặt ở cuối để thực hiện sau.
 
-Hạ tầng gồm VPC `10.0.0.0/16`, Internet Gateway, NAT Gateway, Elastic IP, public/private route table, security groups và hai EC2. Public EC2 nhận SSH từ IP quản trị. Private EC2 chỉ nhận SSH từ public EC2 và không có public IP.
+Hạ tầng Terraform tạo:
 
-NAT Gateway và EC2 có thể phát sinh chi phí AWS. Xóa tài nguyên sau khi kiểm tra.
+- VPC `10.0.0.0/16`.
+- Một public subnet và một private subnet tại `ap-southeast-1a`.
+- Internet Gateway, NAT Gateway, Elastic IP và route tables.
+- Security groups cho public/private EC2.
+- Một public EC2 và một private EC2 chạy Ubuntu Server 24.04 LTS.
 
-## Chuẩn bị chung
+NAT Gateway và EC2 có thể phát sinh chi phí AWS. Hãy xóa tài nguyên sau khi kiểm tra.
 
-- AWS CLI đã cấu hình credentials.
-- Terraform >= 1.6 nếu chạy bản Terraform.
-- Quyền AWS phù hợp để tạo và xóa VPC, EC2, NAT Gateway, Elastic IP, security groups và CloudFormation.
-- Cặp khóa RSA. Nếu chưa có:
+## 1. Cài đặt môi trường
+
+Cần chuẩn bị:
+
+- Tài khoản AWS và quyền tạo/xóa VPC, EC2, NAT Gateway, Elastic IP, security group và S3.
+- AWS CLI.
+- Terraform phiên bản `>= 1.6.0`.
+- Python 3 và `venv` để chạy Checkov local.
+- Git.
+
+Kiểm tra AWS CLI và Terraform:
+
+```bash
+aws --version
+terraform version
+aws sts get-caller-identity
+```
+
+Nếu chưa cấu hình AWS CLI:
+
+```bash
+aws configure
+```
+
+Chọn region mặc định là `ap-southeast-1`.
+
+Tạo SSH key nếu máy chưa có:
 
 ```bash
 ssh-keygen -t rsa -b 4096 -f ~/.ssh/id_rsa
 ```
 
-Không đưa private key lên GitHub.
+Chỉ sử dụng file `~/.ssh/id_rsa.pub` trong Terraform. Không đưa private key `~/.ssh/id_rsa` lên GitHub.
 
-## Chạy bằng Terraform
+## 2. Cấu hình Terraform local
+
+Từ thư mục gốc của repository:
 
 ```bash
 cd terraform
 cp terraform.tfvars.example terraform.tfvars
 ```
 
-Terraform sử dụng S3 để lưu state. Tạo một bucket riêng, duy nhất trên AWS một lần:
+Mở `terraform.tfvars` và thay `admin_cidr` bằng địa chỉ IPv4 public hiện tại, thêm `/32`:
+
+```bash
+curl -4 ifconfig.me
+```
+
+Ví dụ:
+
+```hcl
+admin_cidr      = "203.0.113.10/32"
+public_key_path = "~/.ssh/id_rsa.pub"
+```
+
+## 3. Tạo S3 bucket lưu Terraform state
+
+Tạo bucket một lần. Tên bucket phải duy nhất trên toàn AWS:
 
 ```bash
 aws s3api create-bucket \
   --bucket YOUR_UNIQUE_TF_STATE_BUCKET \
   --region ap-southeast-1 \
   --create-bucket-configuration LocationConstraint=ap-southeast-1
-aws s3api put-bucket-versioning \
-  --bucket YOUR_UNIQUE_TF_STATE_BUCKET \
-  --versioning-configuration Status=Enabled
 ```
 
-Khởi tạo Terraform với bucket vừa tạo:
+Khởi tạo Terraform và trỏ state về bucket:
 
 ```bash
 terraform init \
@@ -48,86 +89,157 @@ terraform init \
   -backend-config="region=ap-southeast-1"
 ```
 
-Mở `terraform.tfvars` và thay `admin_cidr` bằng IPv4 public hiện tại của bạn ở dạng `/32`. Có thể xem IP bằng:
+## 4. Kiểm tra mã Terraform bằng Checkov
+
+Cài Checkov local:
 
 ```bash
-curl -4 ifconfig.me
+cd ..
+python3 -m venv .checkov-venv
+source .checkov-venv/bin/activate
+python -m pip install --upgrade pip checkov
 ```
 
-Kiểm tra `public_key_path`, sau đó chạy:
+Chạy kiểm tra từ thư mục gốc repository:
 
 ```bash
+checkov -d terraform --framework terraform
+```
+
+Checkov có thể báo các khuyến nghị bảo mật như IMDSv2, EBS encryption, VPC Flow Logs hoặc public IP. Đây là kết quả kiểm tra chính sách, không phải lỗi cú pháp Terraform. Với bài lab, có thể xem cảnh báo nhưng không làm lệnh trả về lỗi:
+
+```bash
+checkov -d terraform --framework terraform --soft-fail
+```
+
+Thoát môi trường Python sau khi kiểm tra:
+
+```bash
+deactivate
+```
+
+## 5. Chạy Terraform local
+
+Quay lại thư mục Terraform:
+
+```bash
+cd terraform
 terraform fmt -recursive
 terraform validate
 terraform plan
 terraform apply
 ```
 
-Xem IP và SSH:
+Khi được hỏi xác nhận, nhập `yes`.
+
+Xem các output sau khi triển khai:
 
 ```bash
+terraform output
 terraform output public_instance_public_ip
 terraform output private_instance_private_ip
+```
 
+Kết nối SSH vào public EC2:
+
+```bash
 ssh -i ~/.ssh/id_rsa -o IdentitiesOnly=yes \
   ubuntu@$(terraform output -raw public_instance_public_ip)
+```
 
+Kết nối đến private EC2 thông qua public EC2:
+
+```bash
 ssh -i ~/.ssh/id_rsa -o IdentitiesOnly=yes \
   -J ubuntu@$(terraform output -raw public_instance_public_ip) \
   ubuntu@$(terraform output -raw private_instance_private_ip)
 ```
 
-Chạy test sau khi `terraform apply` hoàn tất:
+## 6. Kiểm tra kết quả triển khai
+
+Chạy test có sẵn:
 
 ```bash
 ./tests/test_infrastructure.sh
 ```
 
-Test kiểm tra VPC, subnet, Internet Gateway, NAT Gateway, route table, security groups, key pair và hai EC2.
+Test kiểm tra VPC, subnet, Internet Gateway, NAT Gateway, route tables, security groups, key pair và trạng thái hai EC2.
 
-Xóa tài nguyên:
-
-```bash
-terraform destroy
-```
-
-## Tự động triển khai bằng GitHub Actions
-
-Workflow [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml) chạy Checkov để kiểm tra bảo mật/tuân thủ Terraform, sau đó chạy `fmt`, `validate` và `plan` khi mở Pull Request hoặc push lên `main`. Khi push lên `main`, hoặc chọn **Run workflow** trong tab **Actions**, workflow sẽ chạy thêm `terraform apply`.
-
-Có thể chạy Checkov ở máy local bằng:
+Có thể kiểm tra nhanh các output:
 
 ```bash
-python3 -m venv .checkov-venv
-source .checkov-venv/bin/activate
-python -m pip install --upgrade pip checkov
-checkov -d terraform --framework terraform
-deactivate
+terraform output vpc_id
+terraform output public_instance_public_ip
+terraform output private_instance_private_ip
 ```
 
-Kết quả Checkov được hiển thị trong log GitHub Actions. Workflow vẫn tiếp tục để phục vụ bài lab nếu Checkov phát hiện cảnh báo.
+## 7. Tự động kiểm tra và triển khai bằng GitHub Actions
 
-Trong **Settings → Secrets and variables → Actions**, tạo các Repository secrets sau:
+Workflow [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml) chạy theo thứ tự:
 
-- `AWS_ACCESS_KEY_ID`: AWS access key có quyền quản lý tài nguyên Terraform.
-- `AWS_SECRET_ACCESS_KEY`: AWS secret access key tương ứng.
-- `TF_STATE_BUCKET`: tên S3 bucket đã tạo ở trên.
-- `TF_ADMIN_CIDR`: IPv4 quản trị dạng `/32`, ví dụ `203.0.113.10/32`.
-- `TF_PUBLIC_KEY`: nội dung một public key SSH, lấy bằng `cat ~/.ssh/id_rsa.pub`.
+1. Checkov kiểm tra bảo mật và tuân thủ mã Terraform.
+2. `terraform init`.
+3. `terraform fmt -check`.
+4. `terraform validate`.
+5. `terraform plan`.
+6. `terraform apply` khi push vào `main` hoặc chạy workflow thủ công.
 
-Không lưu private key hoặc file `terraform.tfstate` vào GitHub. Sau khi workflow thành công, xem các output trong bước chạy Terraform hoặc kiểm tra trực tiếp bằng:
+Workflow chạy khi:
+
+- Tạo hoặc cập nhật Pull Request có thay đổi trong `terraform/`.
+- Push vào nhánh `main`.
+- Chọn **Run workflow** trong tab **Actions**.
+
+### GitHub Secrets
+
+Vào **Repository → Settings → Secrets and variables → Actions** và tạo các Repository secrets:
+
+- `AWS_ACCESS_KEY_ID`: AWS access key.
+- `AWS_SECRET_ACCESS_KEY`: AWS secret access key.
+- `TF_STATE_BUCKET`: tên S3 bucket lưu state.
+- `TF_ADMIN_CIDR`: IPv4 public của bạn dạng `/32`, ví dụ `203.0.113.10/32`.
+- `TF_PUBLIC_KEY`: nội dung file `~/.ssh/id_rsa.pub`.
+
+Không lưu private key hoặc `terraform.tfstate` vào repository.
+
+### Đưa workflow lên GitHub lần đầu
+
+Nếu các file Terraform hoặc workflow chưa có trên GitHub, push một lần từ thư mục gốc repository:
+
+```bash
+git add .
+git commit -m "Add Terraform deployment and security checks"
+git push origin main
+```
+
+Sau đó vào **GitHub → Actions → Terraform** để xem kết quả các bước **Checkov security scan**, **Terraform validate**, **Terraform plan** và **Terraform apply**.
+
+### Chạy lại workflow khi không có thay đổi
+
+Nếu code và workflow đã có sẵn trên GitHub, không cần push lại. Chọn:
+
+`Actions → Terraform → Run workflow → Run workflow`
+
+Hoặc mở lần chạy trước và chọn **Re-run all jobs**.
+
+Cách này dùng khi muốn chạy lại Checkov/Terraform, triển khai lại sau khi sửa GitHub Secrets hoặc khi workflow trước đó bị lỗi tạm thời.
+
+Sau khi workflow thành công, có thể kiểm tra lại từ máy local bằng `terraform output` và `./tests/test_infrastructure.sh`. Máy local phải được khởi tạo cùng S3 backend ở mục 3.
+
+## 8. Xóa tài nguyên Terraform
+
+Sau khi hoàn tất kiểm tra:
 
 ```bash
 cd terraform
-terraform output
-./tests/test_infrastructure.sh
+terraform destroy
 ```
 
-Sau khi kiểm tra xong, xóa tài nguyên bằng `terraform destroy` ở máy local hoặc thêm bước destroy thủ công khi cần; không tự động destroy trong workflow.
+Nhập `yes` khi được hỏi xác nhận.
 
-## Chạy bằng CloudFormation
+## 9. Phần tiếp theo: CloudFormation
 
-CloudFormation dùng template đơn [cloudformation/standalone.yaml](cloudformation/standalone.yaml), nên không cần S3.
+Sau khi hoàn thành phần Terraform, có thể triển khai CloudFormation bằng template đơn [cloudformation/standalone.yaml](cloudformation/standalone.yaml). Phần này dùng AWS CLI và không cần S3 backend.
 
 ```bash
 cd cloudformation
@@ -137,7 +249,7 @@ export ADMIN_CIDR=YOUR_PUBLIC_IP/32
 export PUBLIC_KEY_MATERIAL="$(cat ~/.ssh/id_rsa.pub)"
 ```
 
-Triển khai:
+Triển khai stack:
 
 ```bash
 aws cloudformation deploy \
@@ -150,56 +262,13 @@ aws cloudformation deploy \
   --no-fail-on-empty-changeset
 ```
 
-Xem output và chạy test:
-
-```bash
-aws cloudformation describe-stacks \
-  --stack-name "$STACK_NAME" \
-  --region "$AWS_REGION" \
-  --query 'Stacks[0].Outputs[*].[OutputKey,OutputValue]' \
-  --output table
-
-STACK_NAME="$STACK_NAME" AWS_REGION="$AWS_REGION" \
-  ./tests/test_infrastructure.sh
-```
-
-Lấy IP và SSH:
-
-```bash
-PUBLIC_IP=$(aws cloudformation describe-stacks \
-  --stack-name "$STACK_NAME" --region "$AWS_REGION" \
-  --query "Stacks[0].Outputs[?OutputKey=='PublicInstancePublicIp'].OutputValue" \
-  --output text)
-
-PRIVATE_IP=$(aws cloudformation describe-stacks \
-  --stack-name "$STACK_NAME" --region "$AWS_REGION" \
-  --query "Stacks[0].Outputs[?OutputKey=='PrivateInstancePrivateIp'].OutputValue" \
-  --output text)
-
-ssh -i ~/.ssh/id_rsa -o IdentitiesOnly=yes ubuntu@"$PUBLIC_IP"
-
-ssh -i ~/.ssh/id_rsa -o IdentitiesOnly=yes \
-  -J ubuntu@"$PUBLIC_IP" ubuntu@"$PRIVATE_IP"
-```
-
-Xóa stack:
-
-```bash
-aws cloudformation delete-stack \
-  --stack-name "$STACK_NAME" \
-  --region "$AWS_REGION"
-
-aws cloudformation wait stack-delete-complete \
-  --stack-name "$STACK_NAME" \
-  --region "$AWS_REGION"
-```
-
 ## Cấu trúc thư mục
 
 ```text
 terraform/
 ├── modules/
 ├── tests/test_infrastructure.sh
+├── backend.tf
 └── terraform.tfvars.example
 
 cloudformation/
@@ -209,6 +278,7 @@ cloudformation/
 ├── security-groups.yaml
 ├── compute.yaml
 └── tests/test_infrastructure.sh
-```
 
-Các file `main.yaml`, `network.yaml`, `security-groups.yaml` và `compute.yaml` của CloudFormation được giữ lại làm phiên bản nested stack. Quy trình chính trong tài liệu này dùng `standalone.yaml`.
+.github/workflows/
+└── terraform.yml
+```
