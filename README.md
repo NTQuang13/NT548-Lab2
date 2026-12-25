@@ -547,6 +547,8 @@ Chờ trang `http://localhost:9000` mở được, đăng nhập lần đầu b�
 
 Stage **Test** chạy unit test trong Docker; **SonarQube** phân tích mã nguồn và chờ Quality Gate; **Build** tạo hai image với tag là số build Jenkins; **Push** đẩy image lên Docker Hub; **Deploy** áp dụng [k8s/microservices.yaml](k8s/microservices.yaml) và chờ hai Deployment sẵn sàng trong namespace `default`. Nếu Quality Gate thất bại, pipeline dừng trước Build/Push/Deploy.
 
+Nếu SonarQube báo `AccessDeniedException: /tmp/.scannerwork/.sonartmp`, cập nhật `Jenkinsfile` trên Git repository rồi chạy lại **Build Now**. Stage SonarQube dùng `/tmp` riêng cho mỗi container để scanner có quyền tạo và xóa file tạm; không cần đổi quyền thư mục `/tmp` của máy Jenkins.
+
 Nếu stage **Push** báo `unauthorized: incorrect username or password` ngay tại `docker login`, mở credential ID `dockerhub` trong Jenkins và kiểm tra **Username là Docker ID**, **Password là giá trị access token** vừa tạo, không phải tên GitHub, email hoặc tên token. Token có thể đã hết hạn hoặc bị thu hồi; khi đó tạo token mới và cập nhật credential này. Có thể thử trên máy local bằng `docker login -u TEN_DOCKER_ID` rồi nhập token khi Docker hỏi Password; không ghi token vào lệnh hoặc repository. Nếu đăng nhập thành công ở local nhưng Jenkins vẫn lỗi, cập nhật lại credential `dockerhub` mà job đang dùng rồi chọn **Build Now**. Nếu đăng nhập thành công nhưng `docker push` bị từ chối, kiểm tra quyền **Repo Read & Write** và namespace của hai image.
 
 ### Bước 5. Kiểm tra kết quả triển khai

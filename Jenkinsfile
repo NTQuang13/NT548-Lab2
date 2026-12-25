@@ -20,6 +20,7 @@ pipeline {
                         set +x
                         docker run --rm --network host \
                             --user "$(id -u):$(id -g)" \
+                            --tmpfs /tmp:rw,exec,mode=1777 \
                             -e SONAR_HOST_URL=http://127.0.0.1:9000 \
                             -e SONAR_TOKEN \
                             -e SONAR_USER_HOME=/tmp/.sonar \
