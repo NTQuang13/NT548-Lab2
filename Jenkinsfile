@@ -13,6 +13,23 @@ pipeline {
             }
         }
 
+        stage('SonarQube') {
+            steps {
+                withCredentials([string(credentialsId: 'sonarqube-token', variable: 'SONAR_TOKEN')]) {
+                    sh '''
+                        set +x
+                        docker run --rm --network host \
+                            --user "$(id -u):$(id -g)" \
+                            -e SONAR_HOST_URL=http://127.0.0.1:9000 \
+                            -e SONAR_TOKEN \
+                            -e SONAR_USER_HOME=/tmp/.sonar \
+                            -v "$PWD:/usr/src" \
+                            sonarsource/sonar-scanner-cli
+                    '''
+                }
+            }
+        }
+
         stage('Build') {
             steps {
                 sh '''

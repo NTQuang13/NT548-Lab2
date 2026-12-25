@@ -417,7 +417,7 @@ Kiểm tra tại **CloudFormation → Stacks**: hai stack không còn trong danh
 
 ## 10. Jenkins: build, test và deploy microservices
 
-Ví dụ có hai service HTTP độc lập: `catalog` trả về `/items`, `orders` trả về `/orders`; cả hai có `/health`. [Jenkinsfile](Jenkinsfile) chạy theo thứ tự **Test → Build → Push → Deploy**. Mỗi Dockerfile chạy unit test trong stage `test`; image dùng trên Kubernetes được tạo từ stage `runtime`.
+Ví dụ có hai service HTTP độc lập: `catalog` trả về `/items`, `orders` trả về `/orders`; cả hai có `/health`. [Jenkinsfile](Jenkinsfile) chạy theo thứ tự **Test → SonarQube → Build → Push → Deploy**. Mỗi Dockerfile chạy unit test trong stage `test`; SonarQube kiểm tra mã Python trước khi push image; image dùng trên Kubernetes được tạo từ stage `runtime`.
 
 ### Bước 1. Cài môi trường trên Ubuntu
 
@@ -506,9 +506,20 @@ docker stop nt548-catalog nt548-orders
 
 Hai lệnh `docker build --target test` phải kết thúc thành công. `curl` lần lượt trả về JSON chứa `"items":["book","pen"]` và `"orders":[{"id":1,"item":"book"}]`.
 
-### Bước 3. Cấu hình Jenkins và chạy pipeline
+### Bước 3. Chuẩn bị SonarQube
 
-1. Trên Docker Hub, tạo hai repository **public** `nt548-catalog` và `nt548-orders`. Tạo Docker Hub access token có quyền push. Sửa `DOCKER_NAMESPACE = 'your-dockerhub-user'` trong [Jenkinsfile](Jenkinsfile) thành namespace Docker Hub của bạn.
+Trên cùng máy Ubuntu chạy Jenkins, khởi động SonarQube Community Build để kiểm tra mã nguồn. SonarQube dùng cổng `9000`; nếu container không khởi động do cấu hình hệ thống, xem `docker logs nt548-sonarqube` và [yêu cầu Docker host của SonarQube](https://hub.docker.com/_/sonarqube).
+
+```bash
+sudo sysctl -w vm.max_map_count=524288
+docker run -d --name nt548-sonarqube -p 127.0.0.1:9000:9000 sonarqube:community
+```
+
+Chờ trang `http://localhost:9000` mở được, đăng nhập lần đầu bằng `admin` / `admin` và đổi mật khẩu. Tại **Projects → Create Project → Local Project**, tạo project với key `nt548-microservices` (khớp [sonar-project.properties](sonar-project.properties)). Vào **My Account → Security**, tạo **Project Analysis Token** cho project này và sao chép token. SonarScanner chạy bằng Docker trên cùng host nên tự kết nối tới `http://127.0.0.1:9000`; không cần cài SonarScanner hay plugin SonarQube trong Jenkins.
+
+### Bước 4. Cấu hình Jenkins và chạy pipeline
+
+1. Trên Docker Hub, tạo hai repository **public** `nt548-catalog` và `nt548-orders`. Vào **Docker Home → ảnh đại diện → Account settings → Personal access tokens → Generate new token**, tạo token với quyền **Repo Read & Write** và sao chép giá trị token lúc tạo. Trong [Jenkinsfile](Jenkinsfile), kiểm tra `DOCKER_NAMESPACE = 'ntquang13'` có đúng là **Docker ID** sở hữu hai repository này; nếu Docker ID khác, sửa giá trị đó và push Jenkinsfile mới. Docker ID có thể khác tên tài khoản GitHub.
 2. Tạo file kubeconfig cho đúng cluster đang được `kubectl` chọn. Lệnh `--flatten` đưa chứng chỉ vào cùng một file để Jenkins đọc được:
 
    ```bash
@@ -521,23 +532,26 @@ Hai lệnh `docker build --target test` phải kết thúc thành công. `curl` 
 
    - **Username with password**, ID `dockerhub`: username Docker Hub và access token ở ô password.
    - **Secret file**, ID `kubeconfig`: tải file `/tmp/nt548-jenkins-kubeconfig` vừa tạo. Giữ file này ngoài repository vì nó chứa quyền truy cập cluster; sau khi tải lên Jenkins, xóa file tạm bằng `rm /tmp/nt548-jenkins-kubeconfig`.
+   - **Secret text**, ID `sonarqube-token`: token SonarQube vừa tạo ở bước 3.
 
-3. Đưa `Jenkinsfile`, `microservices/`, `k8s/` và `README.md` lên Git repository mà Jenkins sẽ đọc. Nếu đã có đúng các file trên branch `main` thì bỏ qua bước push:
+3. Đưa `Jenkinsfile`, `sonar-project.properties`, `microservices/`, `k8s/`, `.gitignore` và `README.md` lên Git repository mà Jenkins sẽ đọc. Nếu đã có đúng các file trên branch `main` thì bỏ qua bước push:
 
    ```bash
-   git add Jenkinsfile microservices/ k8s/ README.md
-   git commit -m "Add Jenkins microservices pipeline"
+   git add Jenkinsfile sonar-project.properties microservices/ k8s/ .gitignore README.md
+   git commit -m "Add SonarQube quality check"
    git push origin main
    ```
 
 4. Trong Jenkins, chọn **New Item → Pipeline**. Ở mục **Pipeline**, chọn **Definition: Pipeline script from SCM**, **SCM: Git**, **Repository URL** là URL repository đã push ở bước 3, **Branch Specifier** là `*/main`, **Script Path** là `Jenkinsfile`. Nếu repository private, thêm Git credential để Jenkins đọc mã nguồn. Chọn **Save → Build Now**.
 5. Để tự chạy khi có commit mới, vào **Configure → Build Triggers → Poll SCM**, nhập `H/5 * * * *` rồi **Save**. Jenkins sẽ kiểm tra thay đổi khoảng mỗi 5 phút và chỉ chạy build khi có commit mới. Không có thay đổi mã thì dùng **Build Now** để chạy lại.
 
-Stage **Test** chạy unit test trong Docker; **Build** tạo hai image với tag là số build Jenkins; **Push** đẩy image lên Docker Hub; **Deploy** áp dụng [k8s/microservices.yaml](k8s/microservices.yaml) và chờ hai Deployment sẵn sàng trong namespace `default`.
+Stage **Test** chạy unit test trong Docker; **SonarQube** phân tích mã nguồn và chờ Quality Gate; **Build** tạo hai image với tag là số build Jenkins; **Push** đẩy image lên Docker Hub; **Deploy** áp dụng [k8s/microservices.yaml](k8s/microservices.yaml) và chờ hai Deployment sẵn sàng trong namespace `default`. Nếu Quality Gate thất bại, pipeline dừng trước Build/Push/Deploy.
 
-### Bước 4. Kiểm tra kết quả triển khai
+Nếu stage **Push** báo `unauthorized: incorrect username or password` ngay tại `docker login`, mở credential ID `dockerhub` trong Jenkins và kiểm tra **Username là Docker ID**, **Password là giá trị access token** vừa tạo, không phải tên GitHub, email hoặc tên token. Token có thể đã hết hạn hoặc bị thu hồi; khi đó tạo token mới và cập nhật credential này. Có thể thử trên máy local bằng `docker login -u TEN_DOCKER_ID` rồi nhập token khi Docker hỏi Password; không ghi token vào lệnh hoặc repository. Nếu đăng nhập thành công ở local nhưng Jenkins vẫn lỗi, cập nhật lại credential `dockerhub` mà job đang dùng rồi chọn **Build Now**. Nếu đăng nhập thành công nhưng `docker push` bị từ chối, kiểm tra quyền **Repo Read & Write** và namespace của hai image.
 
-Trong **Jenkins → job → Build History → chọn build → Console Output**, bốn stage phải thành công. Stage **Test** in `OK` cho unit test; **Push** in tên và tag của hai image; **Deploy** in `successfully rolled out` cho cả hai Deployment. Trên máy có `kubectl` kết nối cùng cluster, chạy:
+### Bước 5. Kiểm tra kết quả triển khai
+
+Trong **Jenkins → job → Build History → chọn build → Console Output**, cả năm stage phải thành công. Stage **Test** in `OK` cho unit test; **SonarQube** in kết quả phân tích và Quality Gate; **Push** in tên và tag của hai image; **Deploy** in `successfully rolled out` cho cả hai Deployment. Mở **SonarQube → Projects → NT548 Microservices** để xem Quality Gate và các vấn đề chất lượng trong `app.py` của hai service. Trên máy có `kubectl` kết nối cùng cluster, chạy:
 
 ```bash
 kubectl config current-context
@@ -568,6 +582,8 @@ kubectl delete deployment nt548-catalog nt548-orders
 kubectl delete service nt548-catalog nt548-orders
 ```
 
+Nếu kết thúc bài lab và không cần xem kết quả SonarQube nữa, chạy `docker stop nt548-sonarqube` để dừng server.
+
 ## Cấu trúc thư mục
 
 ```text
@@ -594,6 +610,7 @@ microservices/
 └── orders/ (app.py, test_app.py, Dockerfile)
 k8s/microservices.yaml
 Jenkinsfile
+sonar-project.properties
 buildspec.yml
 deployspec.yml
 ```

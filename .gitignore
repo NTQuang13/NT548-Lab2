@@ -27,6 +27,7 @@ cloudformation/.taskcat.local.yml
 # Python test artifacts
 __pycache__/
 *.py[cod]
+.scannerwork/
 
 # Local cluster and AWS credentials
 /.kube/
