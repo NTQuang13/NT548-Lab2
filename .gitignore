@@ -19,3 +19,17 @@ cloudformation/taskcat_outputs/
 .checkov-venv/
 .cfn-venv/
 cloudformation/.taskcat.local.yml
+
+# Local downloads used to install Jenkins lab tools
+/kubectl
+/minikube_latest_amd64.deb
+
+# Python test artifacts
+__pycache__/
+*.py[cod]
+
+# Local cluster and AWS credentials
+/.kube/
+/.aws/
+/.env
+/.env.*
