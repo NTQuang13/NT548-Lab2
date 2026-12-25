@@ -399,7 +399,13 @@ Xem kết quả tại **CodeBuild → Build projects → tên project → Build 
 
 Pipeline dùng `buildspec.yml` để chạy cfn-lint và Taskcat, rồi dùng [deployspec.yml](deployspec.yml) để triển khai `cloudformation/standalone.yaml`. Dùng cùng một CodeBuild project cho hai stage.
 
-1. Trong **CodeCommit** (region `ap-southeast-1`), tạo repository `NT548-Lab2`. Cấu hình Git credentials cho CodeCommit trong IAM, sau đó push branch `main` từ thư mục dự án:
+1. Trong **CodeCommit** (region `ap-southeast-1`), tạo repository `NT548-Lab2`. Để dùng `git push` qua HTTPS từ máy local, Git cần một cặp **username/password riêng cho CodeCommit** do IAM cấp; đây không phải AWS access key hay mật khẩu đăng nhập AWS. CodePipeline dùng service role riêng để đọc repository, không dùng cặp Git credentials này.
+
+   - Vào **IAM → Users**, chọn IAM user bạn dùng để đẩy mã (hoặc tạo user mới). Ở **Permissions → Add permissions**, gắn `AWSCodeCommitPowerUser` cho user này để có quyền tạo repository và `GitPush`. Không gắn policy này vào CodeBuild service role.
+   - Mở tab **Security credentials** của user, tìm **HTTPS Git credentials for AWS CodeCommit** rồi chọn **Generate credentials** (một số giao diện hiển thị **Generate API key → AWS CodeCommit**). Sao chép hoặc tải username/password vừa tạo và cất giữ; IAM chỉ hiển thị password khi tạo.
+   - Nếu bạn đăng nhập AWS bằng SSO, role tạm thời hoặc root, cách tạo Git credentials cho IAM user này không áp dụng. Dùng [git-remote-codecommit](https://docs.aws.amazon.com/codecommit/latest/userguide/setting-up-git-remote-codecommit.html) với AWS CLI thay thế.
+
+   Sau đó push branch `main` từ thư mục dự án:
 
    ```bash
    git add README.md buildspec.yml deployspec.yml cloudformation/
@@ -408,7 +414,7 @@ Pipeline dùng `buildspec.yml` để chạy cfn-lint và Taskcat, rồi dùng [d
    git push codecommit main
    ```
 
-   Nếu remote `codecommit` đã có, bỏ qua lệnh `git remote add`. Nếu đã commit các file, bỏ qua `git add` và `git commit`.
+   Nếu remote `codecommit` đã có, bỏ qua lệnh `git remote add`. Nếu đã commit các file, bỏ qua `git add` và `git commit`. Khi `git push` hỏi **Username** và **Password**, nhập cặp Git credentials vừa tạo. Kiểm tra repository `NT548-Lab2` trên CodeCommit có branch `main` và các file mã nguồn; không đưa credentials vào Git hoặc README.
 
 2. Vào **CodePipeline → Create pipeline** tại `ap-southeast-1`. Chọn pipeline tùy chỉnh, tạo service role theo mặc định. Ở **Source**, chọn **AWS CodeCommit**, repository `NT548-Lab2`, branch `main`, định dạng đầu ra mặc định và đặt tên output artifact là `SourceArtifact`.
 3. Ở **Build**, chọn **AWS CodeBuild**. Tạo một project dùng nguồn **CodePipeline**, buildspec mặc định `buildspec.yml`; có thể dùng lại service role của CodeBuild ở mục trên. Đặt environment variables `CFN_ADMIN_CIDR` (ví dụ `203.0.113.10/32`) và `CFN_PUBLIC_KEY` (nội dung khóa công khai `~/.ssh/id_rsa.pub`). Input artifact là `SourceArtifact`; không cần output artifact. Role phải có quyền Taskcat và CloudFormation/EC2 như mục CodeBuild ở trên.
