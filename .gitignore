@@ -10,8 +10,12 @@ crash.*.log
 
 # CloudFormation generated package
 cloudformation/packaged.yaml
+cloudformation/.taskcat_overrides.yml
+cloudformation/taskcat_outputs/
 
 # Local credentials and keys
 *.pem
 *.key
 .checkov-venv/
+.cfn-venv/
+cloudformation/.taskcat.local.yml

@@ -1,0 +1,12 @@
+project:
+  name: nt548-lab1-cfn
+  regions:
+    - ap-southeast-1
+
+tests:
+  default:
+    template: standalone.yaml
+    parameters:
+      ProjectName: nt548-lab1-taskcat
+      AdminCidr: 0.0.0.0/32
+      PublicKeyMaterial: placeholder

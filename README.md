@@ -106,12 +106,6 @@ Chạy kiểm tra từ thư mục gốc repository:
 checkov -d terraform --framework terraform
 ```
 
-Checkov có thể báo các khuyến nghị bảo mật như IMDSv2, EBS encryption, VPC Flow Logs hoặc public IP. Đây là kết quả kiểm tra chính sách, không phải lỗi cú pháp Terraform. Với bài lab, có thể xem cảnh báo nhưng không làm lệnh trả về lỗi:
-
-```bash
-checkov -d terraform --framework terraform --soft-fail
-```
-
 Thoát môi trường Python sau khi kiểm tra:
 
 ```bash
@@ -239,7 +233,66 @@ Nhập `yes` khi được hỏi xác nhận.
 
 ## 9. Phần tiếp theo: CloudFormation
 
-Sau khi hoàn thành phần Terraform, có thể triển khai CloudFormation bằng template đơn [cloudformation/standalone.yaml](cloudformation/standalone.yaml). Phần này dùng AWS CLI và không cần S3 backend.
+Sau khi hoàn thành phần Terraform, có thể kiểm tra và triển khai CloudFormation bằng template đơn [cloudformation/standalone.yaml](cloudformation/standalone.yaml). Phần này không dùng Terraform state.
+
+### Cài đặt công cụ kiểm tra local
+
+```bash
+python3.11 -m venv .cfn-venv
+source .cfn-venv/bin/activate
+python -m pip install --upgrade pip 'setuptools<81' cfn-lint taskcat
+```
+
+Kiểm tra cú pháp và schema CloudFormation:
+
+```bash
+cfn-lint cloudformation/standalone.yaml
+```
+
+`cfn-lint` trả về thành công khi template không có lỗi. Chạy Taskcat cần AWS credentials, vì Taskcat sẽ tạo một stack kiểm thử rồi xóa stack sau khi kiểm tra:
+
+```bash
+cd cloudformation
+cat > .taskcat_overrides.yml <<EOF
+AdminCidr: "$(curl -4 ifconfig.me)/32"
+PublicKeyMaterial: "$(cat ~/.ssh/id_rsa.pub)"
+EOF
+```
+
+Chạy Taskcat:
+
+```bash
+taskcat test run
+```
+
+Kết quả được ghi trong thư mục `taskcat_outputs/`. Xóa môi trường Python sau khi kiểm tra:
+
+```bash
+cd ..
+deactivate
+```
+
+### Chạy cfn-lint và Taskcat bằng AWS CodeBuild
+
+File [buildspec.yml](buildspec.yml) cài `cfn-lint` và `taskcat`, kiểm tra template, sau đó chạy Taskcat cho `cloudformation/standalone.yaml`. Taskcat tạo stack kiểm thử tại `ap-southeast-1` và tự xóa stack sau khi test thành công.
+
+1. Push `buildspec.yml`, `cloudformation/.taskcat.yml` và mã nguồn lên GitHub.
+2. Mở **AWS CodeBuild → Create build project**.
+3. Chọn source là repository GitHub và branch `main`.
+4. Chọn managed image Ubuntu/Standard, runtime Docker và dùng buildspec ở thư mục gốc (`buildspec.yml`).
+5. Tạo hoặc chọn CodeBuild service role có quyền chạy CloudFormation và tạo/xóa các tài nguyên EC2, VPC, security group, Elastic IP, NAT Gateway và S3.
+6. Thêm environment variables trong CodeBuild:
+
+   - `CFN_ADMIN_CIDR`: IPv4 quản trị dạng `/32`, ví dụ `203.0.113.10/32`.
+   - `CFN_PUBLIC_KEY`: nội dung `~/.ssh/id_rsa.pub`.
+
+7. Chọn **Start build**.
+
+Xem kết quả tại **CodeBuild → Build projects → tên project → Build history → Build logs**. Build thành công khi hai bước `cfn-lint` và `taskcat test run` đều thành công. `cfn-lint` kiểm tra template; Taskcat kiểm tra khả năng tạo stack thực tế.
+
+### Triển khai CloudFormation thủ công
+
+Nếu muốn triển khai stack thật bằng AWS CLI:
 
 ```bash
 cd cloudformation
@@ -273,6 +326,7 @@ terraform/
 
 cloudformation/
 ├── standalone.yaml
+├── .taskcat.yml
 ├── main.yaml
 ├── network.yaml
 ├── security-groups.yaml
@@ -281,4 +335,6 @@ cloudformation/
 
 .github/workflows/
 └── terraform.yml
+
+buildspec.yml
 ```

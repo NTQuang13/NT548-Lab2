@@ -1,0 +1,25 @@
+version: 0.2
+
+env:
+  variables:
+    AWS_DEFAULT_REGION: ap-southeast-1
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.11
+    commands:
+      - pip install 'setuptools<81' cfn-lint taskcat
+  pre_build:
+    commands:
+      - cfn-lint cloudformation/standalone.yaml
+      - test -n "$CFN_ADMIN_CIDR"
+      - test -n "$CFN_PUBLIC_KEY"
+      - |
+        cat > cloudformation/.taskcat_overrides.yml <<EOF
+        AdminCidr: "$CFN_ADMIN_CIDR"
+        PublicKeyMaterial: '$CFN_PUBLIC_KEY'
+        EOF
+  build:
+    commands:
+      - cd cloudformation && taskcat test run
