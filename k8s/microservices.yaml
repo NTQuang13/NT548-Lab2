@@ -1,0 +1,77 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nt548-catalog
+  labels:
+    app: nt548-catalog
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nt548-catalog
+  template:
+    metadata:
+      labels:
+        app: nt548-catalog
+    spec:
+      containers:
+        - name: catalog
+          image: __CATALOG_IMAGE__
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nt548-catalog
+  labels:
+    app: nt548-catalog
+spec:
+  selector:
+    app: nt548-catalog
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nt548-orders
+  labels:
+    app: nt548-orders
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nt548-orders
+  template:
+    metadata:
+      labels:
+        app: nt548-orders
+    spec:
+      containers:
+        - name: orders
+          image: __ORDERS_IMAGE__
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nt548-orders
+  labels:
+    app: nt548-orders
+spec:
+  selector:
+    app: nt548-orders
+  ports:
+    - port: 80
+      targetPort: 8080

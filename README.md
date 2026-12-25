@@ -1,6 +1,6 @@
 # NT548 – Bài thực hành 01
 
-Mã nguồn triển khai hạ tầng AWS bằng Terraform và CloudFormation. Thực hiện lần lượt: triển khai bằng Terraform, tự động hóa bằng GitHub Actions, rồi kiểm tra bảo mật bằng Checkov. Phần CloudFormation nằm ở cuối.
+Mã nguồn triển khai hạ tầng AWS bằng Terraform và CloudFormation. Thực hiện lần lượt: triển khai bằng Terraform, tự động hóa bằng GitHub Actions, rồi kiểm tra bảo mật bằng Checkov. Phần CloudFormation và ví dụ Jenkins nằm ở cuối.
 
 Hạ tầng Terraform tạo:
 
@@ -401,6 +401,173 @@ STACK_NAME=nt548-lab1-cfn-pipeline AWS_REGION=ap-southeast-1 \
 
 Stack thành công có trạng thái `CREATE_COMPLETE` hoặc `UPDATE_COMPLETE`; script in các dòng `PASS` và kết thúc bằng `All CloudFormation infrastructure tests passed.`. Mỗi commit mới được push lên `main` của CodeCommit sẽ tự kích hoạt pipeline. Nếu không đổi mã, chọn **Release change** để chạy lại.
 
+### Xóa tài nguyên CloudFormation sau khi kiểm tra
+
+Từ thư mục gốc repository, xóa các stack đã triển khai (chỉ chạy lệnh tương ứng với stack bạn đã tạo):
+
+```bash
+aws cloudformation delete-stack --stack-name nt548-lab1-cfn-single --region ap-southeast-1
+aws cloudformation wait stack-delete-complete --stack-name nt548-lab1-cfn-single --region ap-southeast-1
+
+aws cloudformation delete-stack --stack-name nt548-lab1-cfn-pipeline --region ap-southeast-1
+aws cloudformation wait stack-delete-complete --stack-name nt548-lab1-cfn-pipeline --region ap-southeast-1
+```
+
+Kiểm tra tại **CloudFormation → Stacks**: hai stack không còn trong danh sách stack đang hoạt động; có thể chọn bộ lọc **Deleted** để thấy trạng thái `DELETE_COMPLETE`. Taskcat thường tự xóa stack kiểm thử. Nếu còn stack tên bắt đầu bằng `tCaT-` ở trạng thái `DELETE_FAILED`, mở **Events** để xem tài nguyên gây lỗi, xử lý nguyên nhân rồi xóa lại stack đó. CodePipeline và CodeBuild vẫn tồn tại để chạy lại; lần chạy Deploy tiếp theo sẽ tạo lại stack pipeline.
+
+## 10. Jenkins: build, test và deploy microservices
+
+Ví dụ có hai service HTTP độc lập: `catalog` trả về `/items`, `orders` trả về `/orders`; cả hai có `/health`. [Jenkinsfile](Jenkinsfile) chạy theo thứ tự **Test → Build → Push → Deploy**. Mỗi Dockerfile chạy unit test trong stage `test`; image dùng trên Kubernetes được tạo từ stage `runtime`.
+
+### Bước 1. Cài môi trường trên Ubuntu
+
+Ví dụ sau dùng **Jenkins và Minikube trên cùng một máy Ubuntu x86-64**. Nếu đã có Kubernetes cluster, dùng cluster đó và bỏ qua phần cài Minikube. Trên máy chạy Jenkins cần Git, Docker Engine và `kubectl`.
+
+Cài Docker Engine từ [kho gói chính thức cho Ubuntu](https://docs.docker.com/engine/install/ubuntu/):
+
+```bash
+sudo apt update
+sudo apt install -y ca-certificates curl
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+sudo tee /etc/apt/sources.list.d/docker.sources > /dev/null <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/ubuntu
+Suites: $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF
+sudo apt update
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+Khởi động Docker và cho tài khoản hiện tại dùng Docker để chạy Minikube:
+
+```bash
+sudo systemctl enable --now docker
+sudo usermod -aG docker "$USER"
+```
+
+Đăng xuất rồi đăng nhập lại, sau đó chạy `docker info`. Nếu Docker báo không kết nối được daemon, kiểm tra `sudo systemctl status docker`. Nếu trước đó dùng Docker Desktop và CLI vẫn trỏ tới socket Desktop, chạy `docker context use default` để dùng Docker Engine vừa cài. Jenkins sẽ chạy bằng tài khoản `jenkins`; sau khi cài Jenkins ở dưới, tài khoản này cũng cần quyền dùng Docker.
+
+Cài `kubectl` cho Linux x86-64 theo [hướng dẫn Kubernetes](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/):
+
+```bash
+curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+sudo install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
+kubectl version --client
+```
+
+Cài [Minikube](https://minikube.sigs.k8s.io/docs/start/) và tạo cluster local:
+
+```bash
+curl -LO https://storage.googleapis.com/minikube/releases/latest/minikube_latest_amd64.deb
+sudo dpkg -i minikube_latest_amd64.deb
+minikube start --driver=docker
+kubectl get nodes
+```
+
+Node phải ở trạng thái `Ready`. Trường hợp dùng cluster khác, kiểm tra `kubectl config current-context` và `kubectl get nodes` trước khi triển khai.
+
+Cài [Jenkins LTS trên Ubuntu](https://www.jenkins.io/doc/book/installing/linux/) với Java 21:
+
+```bash
+sudo apt update
+sudo apt install -y fontconfig openjdk-21-jre wget git
+sudo mkdir -p /etc/apt/keyrings
+sudo wget -O /etc/apt/keyrings/jenkins-keyring.asc https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key
+echo 'deb [signed-by=/etc/apt/keyrings/jenkins-keyring.asc] https://pkg.jenkins.io/debian-stable binary/' | sudo tee /etc/apt/sources.list.d/jenkins.list
+sudo apt update
+sudo apt install -y jenkins
+sudo usermod -aG docker jenkins
+sudo systemctl enable --now jenkins
+sudo systemctl restart jenkins
+```
+
+Mở `http://localhost:8080`, lấy mật khẩu mở khóa bằng `sudo cat /var/lib/jenkins/secrets/initialAdminPassword`, chọn **Install suggested plugins** và tạo tài khoản quản trị. Kiểm tra trong **Manage Jenkins → Plugins** có **Pipeline**, **Git** và **Credentials Binding**. Máy khác truy cập Jenkins qua địa chỉ IP của máy cài Jenkins; máy này phải cho phép kết nối tới cổng 8080.
+
+### Bước 2. Chạy mã nguồn trên máy local
+
+Từ thư mục gốc repository, build stage `test` để chạy unit test bên trong Docker, sau đó build và chạy hai service:
+
+```bash
+docker build --target test -t nt548-catalog-test microservices/catalog
+docker build --target test -t nt548-orders-test microservices/orders
+docker build --target runtime -t nt548-catalog:local microservices/catalog
+docker build --target runtime -t nt548-orders:local microservices/orders
+docker run --rm -d --name nt548-catalog -p 8081:8080 nt548-catalog:local
+docker run --rm -d --name nt548-orders -p 8082:8080 nt548-orders:local
+curl http://localhost:8081/items
+curl http://localhost:8082/orders
+docker stop nt548-catalog nt548-orders
+```
+
+Hai lệnh `docker build --target test` phải kết thúc thành công. `curl` lần lượt trả về JSON chứa `"items":["book","pen"]` và `"orders":[{"id":1,"item":"book"}]`.
+
+### Bước 3. Cấu hình Jenkins và chạy pipeline
+
+1. Trên Docker Hub, tạo hai repository **public** `nt548-catalog` và `nt548-orders`. Tạo Docker Hub access token có quyền push. Sửa `DOCKER_NAMESPACE = 'your-dockerhub-user'` trong [Jenkinsfile](Jenkinsfile) thành namespace Docker Hub của bạn.
+2. Tạo file kubeconfig cho đúng cluster đang được `kubectl` chọn. Lệnh `--flatten` đưa chứng chỉ vào cùng một file để Jenkins đọc được:
+
+   ```bash
+   umask 077
+   kubectl config view --raw --flatten --minify > /tmp/nt548-jenkins-kubeconfig
+   kubectl --kubeconfig=/tmp/nt548-jenkins-kubeconfig get nodes
+   ```
+
+   Trong **Jenkins → Manage Jenkins → Credentials → System → Global credentials → Add Credentials**, tạo hai credentials:
+
+   - **Username with password**, ID `dockerhub`: username Docker Hub và access token ở ô password.
+   - **Secret file**, ID `kubeconfig`: tải file `/tmp/nt548-jenkins-kubeconfig` vừa tạo. Giữ file này ngoài repository vì nó chứa quyền truy cập cluster; sau khi tải lên Jenkins, xóa file tạm bằng `rm /tmp/nt548-jenkins-kubeconfig`.
+
+3. Đưa `Jenkinsfile`, `microservices/`, `k8s/` và `README.md` lên Git repository mà Jenkins sẽ đọc. Nếu đã có đúng các file trên branch `main` thì bỏ qua bước push:
+
+   ```bash
+   git add Jenkinsfile microservices/ k8s/ README.md
+   git commit -m "Add Jenkins microservices pipeline"
+   git push origin main
+   ```
+
+4. Trong Jenkins, chọn **New Item → Pipeline**. Ở mục **Pipeline**, chọn **Definition: Pipeline script from SCM**, **SCM: Git**, **Repository URL** là URL repository đã push ở bước 3, **Branch Specifier** là `*/main`, **Script Path** là `Jenkinsfile`. Nếu repository private, thêm Git credential để Jenkins đọc mã nguồn. Chọn **Save → Build Now**.
+5. Để tự chạy khi có commit mới, vào **Configure → Build Triggers → Poll SCM**, nhập `H/5 * * * *` rồi **Save**. Jenkins sẽ kiểm tra thay đổi khoảng mỗi 5 phút và chỉ chạy build khi có commit mới. Không có thay đổi mã thì dùng **Build Now** để chạy lại.
+
+Stage **Test** chạy unit test trong Docker; **Build** tạo hai image với tag là số build Jenkins; **Push** đẩy image lên Docker Hub; **Deploy** áp dụng [k8s/microservices.yaml](k8s/microservices.yaml) và chờ hai Deployment sẵn sàng trong namespace `default`.
+
+### Bước 4. Kiểm tra kết quả triển khai
+
+Trong **Jenkins → job → Build History → chọn build → Console Output**, bốn stage phải thành công. Stage **Test** in `OK` cho unit test; **Push** in tên và tag của hai image; **Deploy** in `successfully rolled out` cho cả hai Deployment. Trên máy có `kubectl` kết nối cùng cluster, chạy:
+
+```bash
+kubectl config current-context
+kubectl get deployments,services -l app=nt548-catalog
+kubectl get deployments,services -l app=nt548-orders
+kubectl get pods -l app=nt548-catalog
+kubectl get pods -l app=nt548-orders
+```
+
+Hai Deployment phải có `READY` là `1/1`, hai Pod là `Running`. Kiểm tra HTTP của từng service bằng cách chạy `port-forward` trong một terminal:
+
+```bash
+kubectl port-forward service/nt548-catalog 8081:80
+```
+
+Mở terminal khác và chạy `curl http://localhost:8081/items`. Dừng `port-forward` bằng `Ctrl+C`, rồi lặp lại cho `orders`:
+
+```bash
+kubectl port-forward service/nt548-orders 8082:80
+```
+
+Ở terminal khác chạy `curl http://localhost:8082/orders`. Kết quả JSON phải giống phần chạy local. Có thể xem tag image đã triển khai bằng `kubectl get deployments -o wide`.
+
+Sau khi kiểm tra, xóa hai service và deployment do ví dụ tạo:
+
+```bash
+kubectl delete deployment nt548-catalog nt548-orders
+kubectl delete service nt548-catalog nt548-orders
+```
+
 ## Cấu trúc thư mục
 
 ```text
@@ -422,6 +589,11 @@ cloudformation/
 .github/workflows/
 └── terraform.yml
 
+microservices/
+├── catalog/ (app.py, test_app.py, Dockerfile)
+└── orders/ (app.py, test_app.py, Dockerfile)
+k8s/microservices.yaml
+Jenkinsfile
 buildspec.yml
 deployspec.yml
 ```
