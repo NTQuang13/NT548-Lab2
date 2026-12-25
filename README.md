@@ -1,8 +1,14 @@
-# NT548 – Bài thực hành 01
+# NT548 – Bài thực hành 02
 
-Mã nguồn triển khai hạ tầng AWS bằng Terraform và CloudFormation. Thực hiện lần lượt: triển khai bằng Terraform, tự động hóa bằng GitHub Actions, rồi kiểm tra bảo mật bằng Checkov. Phần CloudFormation và ví dụ Jenkins nằm ở cuối.
+Quản lý và triển khai hạ tầng AWS và ứng dụng microservices bằng Terraform, CloudFormation, GitHub Actions, AWS CodeBuild/CodePipeline và Jenkins. README này hướng dẫn cài môi trường, chạy mã nguồn và kiểm tra kết quả cho cả ba phần của đề bài.
 
-Hạ tầng Terraform tạo:
+| Phần thực hành | Mã nguồn và công cụ | Hướng dẫn |
+| --- | --- | --- |
+| 1. Terraform, GitHub Actions, Checkov | [`terraform/`](terraform/), [workflow](.github/workflows/terraform.yml) | [Mục 1–8](#1-cài-đặt-môi-trường) |
+| 2. CloudFormation, CodeBuild, CodePipeline | [`cloudformation/`](cloudformation/), [`buildspec.yml`](buildspec.yml), [`deployspec.yml`](deployspec.yml) | [Mục 9](#9-cloudformation-codebuild-và-codepipeline) |
+| 3. Jenkins, Docker, Kubernetes, SonarQube | [`microservices/`](microservices/), [`Jenkinsfile`](Jenkinsfile), [`k8s/`](k8s/) | [Mục 10](#10-jenkins-build-test-và-deploy-microservices) |
+
+Hạ tầng AWS ở phần 1 và 2 tạo cùng kiểu tài nguyên:
 
 - VPC `10.0.0.0/16`.
 - Một public subnet và một private subnet tại `ap-southeast-1a`.
@@ -10,13 +16,13 @@ Hạ tầng Terraform tạo:
 - Security groups cho public/private EC2.
 - Một public EC2 và một private EC2 chạy Ubuntu Server 24.04 LTS.
 
-NAT Gateway và EC2 có thể phát sinh chi phí AWS. Hãy xóa tài nguyên sau khi kiểm tra.
+Tên tài nguyên và S3 state key trong mã nguồn vẫn dùng tiền tố `nt548-lab1` vì tái sử dụng hạ tầng của Bài thực hành 01 theo yêu cầu đề bài. Giữ nguyên các tên này khi chạy lệnh trong README để khớp cấu hình hiện có. Terraform và CloudFormation tạo **hai bộ tài nguyên riêng** nếu chạy cả hai; NAT Gateway, EC2 và các tài nguyên AWS liên quan có thể phát sinh chi phí. Xóa tài nguyên sau khi kiểm tra theo mục 8 và mục 9.
 
 ## 1. Cài đặt môi trường
 
 Cần chuẩn bị:
 
-- Tài khoản AWS và quyền tạo/xóa VPC, EC2, NAT Gateway, Elastic IP, security group và S3.
+- Tài khoản AWS và quyền tạo/xóa VPC, EC2, NAT Gateway, Elastic IP, security group, S3, CloudFormation, CodeBuild, CodePipeline, CodeCommit và các IAM role liên quan. Chỉ cần quyền tương ứng với phần bạn thực hiện.
 - AWS CLI.
 - Terraform phiên bản `>= 1.6.0`.
 - Python 3 và `venv` để chạy Checkov local; Python 3.11 để chạy Taskcat local.
@@ -179,9 +185,11 @@ Workflow còn chạy Checkov trước các lệnh Terraform; xem mục 7.
 
 Workflow chạy khi:
 
-- Tạo hoặc cập nhật Pull Request có thay đổi trong `terraform/`.
-- Push vào nhánh `main`.
+- Tạo hoặc cập nhật Pull Request có thay đổi trong `terraform/` hoặc `.github/workflows/terraform.yml`.
+- Push vào nhánh `main` có thay đổi trong `terraform/` hoặc `.github/workflows/terraform.yml`.
 - Chọn **Run workflow** trong tab **Actions**.
+
+Với Pull Request, workflow chỉ chạy đến `terraform plan`; `terraform apply` chạy khi push đủ điều kiện lên `main` hoặc khi chạy thủ công. Checkov hiện có `soft_fail: true`, vì vậy cần đọc kết quả scan trong log ngay cả khi job hiển thị thành công.
 
 ### GitHub Secrets
 
@@ -246,7 +254,7 @@ terraform destroy
 
 Nhập `yes` khi được hỏi xác nhận.
 
-## 9. Phần tiếp theo: CloudFormation
+## 9. CloudFormation, CodeBuild và CodePipeline
 
 Sau khi hoàn thành phần Terraform, thực hiện lần lượt: triển khai CloudFormation thủ công, kiểm tra bằng CodeBuild với cfn-lint và Taskcat, rồi tự động hóa bằng CodePipeline từ CodeCommit. Phần này dùng template đơn [cloudformation/standalone.yaml](cloudformation/standalone.yaml) và không dùng Terraform state.
 
@@ -528,7 +536,7 @@ Chờ trang `http://localhost:9000` mở được, đăng nhập lần đầu b�
    kubectl --kubeconfig=/tmp/nt548-jenkins-kubeconfig get nodes
    ```
 
-   Trong **Jenkins → Manage Jenkins → Credentials → System → Global credentials → Add Credentials**, tạo hai credentials:
+   Trong **Jenkins → Manage Jenkins → Credentials → System → Global credentials → Add Credentials**, tạo ba credentials:
 
    - **Username with password**, ID `dockerhub`: username Docker Hub và access token ở ô password.
    - **Secret file**, ID `kubeconfig`: tải file `/tmp/nt548-jenkins-kubeconfig` vừa tạo. Giữ file này ngoài repository vì nó chứa quyền truy cập cluster; sau khi tải lên Jenkins, xóa file tạm bằng `rm /tmp/nt548-jenkins-kubeconfig`.
@@ -550,6 +558,20 @@ Stage **Test** chạy unit test trong Docker; **SonarQube** phân tích mã ngu�
 Nếu SonarQube báo `AccessDeniedException: /tmp/.scannerwork/.sonartmp`, cập nhật `Jenkinsfile` trên Git repository rồi chạy lại **Build Now**. Stage SonarQube dùng `/tmp` riêng cho mỗi container để scanner có quyền tạo và xóa file tạm; không cần đổi quyền thư mục `/tmp` của máy Jenkins.
 
 Nếu stage **Push** báo `unauthorized: incorrect username or password` ngay tại `docker login`, mở credential ID `dockerhub` trong Jenkins và kiểm tra **Username là Docker ID**, **Password là giá trị access token** vừa tạo, không phải tên GitHub, email hoặc tên token. Token có thể đã hết hạn hoặc bị thu hồi; khi đó tạo token mới và cập nhật credential này. Có thể thử trên máy local bằng `docker login -u TEN_DOCKER_ID` rồi nhập token khi Docker hỏi Password; không ghi token vào lệnh hoặc repository. Nếu đăng nhập thành công ở local nhưng Jenkins vẫn lỗi, cập nhật lại credential `dockerhub` mà job đang dùng rồi chọn **Build Now**. Nếu đăng nhập thành công nhưng `docker push` bị từ chối, kiểm tra quyền **Repo Read & Write** và namespace của hai image.
+
+Nếu stage **Deploy** báo `127.0.0.1:<port>: connect: connection refused`, kiểm tra Minikube trên **cùng máy chạy Jenkins** rồi tạo lại kubeconfig vì cổng API có thể đã đổi sau khi khởi động lại cluster:
+
+```bash
+minikube status
+minikube start --driver=docker  # chỉ chạy nếu cluster đang dừng
+minikube update-context
+kubectl get nodes
+umask 077
+kubectl config view --raw --flatten --minify > /tmp/nt548-jenkins-kubeconfig
+kubectl --kubeconfig=/tmp/nt548-jenkins-kubeconfig get nodes
+```
+
+Trong **Jenkins → Manage Jenkins → Credentials → System → Global credentials**, cập nhật **Secret file** ID `kubeconfig` bằng file mới `/tmp/nt548-jenkins-kubeconfig`, rồi chọn **Build Now**. Nếu chỉ thay credential thì không cần push mã nguồn. Không dùng `kubectl apply --validate=false`: tùy chọn đó chỉ bỏ kiểm tra dữ liệu, không khôi phục kết nối tới cluster. Nếu Jenkins chạy trên máy khác, địa chỉ `127.0.0.1` trong kubeconfig sẽ trỏ sai máy; cần dùng API server có thể truy cập từ máy Jenkins.
 
 ### Bước 5. Kiểm tra kết quả triển khai
 
